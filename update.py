@@ -25,7 +25,7 @@ Environment
   SYN_BUDGET          max bill status files read from ilga.gov for synopses this run (default 3000; 0 skips)
   OS_MOCK_DIR         testing only: read API responses from JSON files in this folder instead of the web
 """
-import csv, io, json, os, re, ssl, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request
+import csv, io, json, os, re, ssl, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 # General Assemblies this site knows about. Add an entry to collect another one (see README).
@@ -90,8 +90,23 @@ class OutOfBudget(Exception):
 SSL_CTX = {}
 
 
-def _der_or_pem(raw):
-    return raw.decode("ascii", "replace") if raw.lstrip().startswith(b"-----BEGIN") else ssl.DER_cert_to_PEM_cert(raw)
+def _certs_pem(raw):
+    """Certificates in any of the forms CAs publish (DER, PEM, or a PKCS#7 bundle such as .p7c) -> PEM text."""
+    for args in (["x509", "-inform", "DER"], ["x509", "-inform", "PEM"], ["pkcs7", "-inform", "DER", "-print_certs"], ["pkcs7", "-inform", "PEM", "-print_certs"]):
+        try:
+            out = subprocess.run(["openssl"] + args, input=raw, capture_output=True, timeout=20)
+        except Exception:
+            break                            # no openssl program; fall back below
+        if out.returncode == 0 and b"-----BEGIN CERTIFICATE-----" in out.stdout:
+            return "".join(re.findall(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----\n?", out.stdout.decode("ascii", "replace"), re.S))
+    if raw.lstrip().startswith(b"-----BEGIN CERTIFICATE"):
+        return raw.decode("ascii", "replace")
+    try:
+        pem = ssl.DER_cert_to_PEM_cert(raw)
+        ssl.create_default_context().load_verify_locations(cadata=pem)   # checks that it really is one certificate
+        return pem
+    except Exception:
+        return ""
 
 
 def _issuers(pem):
@@ -124,16 +139,26 @@ def ssl_context_for(host):
         url = todo.pop(0)
         try:
             with urllib.request.urlopen(url, timeout=20) as r:
-                cert = _der_or_pem(r.read())
+                raw, ctype = r.read(), r.headers.get("Content-Type", "")
         except Exception as e:
             log("  could not download intermediate certificate", url, repr(e)[:120])
             break
+        cert = _certs_pem(raw)
+        if not cert:
+            log("  could not read the certificate at %s (%s, %d bytes, starts %r)" % (url, ctype, len(raw), raw[:16]))
+            break
+        log("  %s: intermediate certificate from %s" % (host, url))
         chain += cert
-        todo = _issuers(cert)
+        first = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", cert, re.S).group(0)
+        todo = _issuers(first + "\n")
     if not chain:
         return None
     ctx = ssl.create_default_context()
-    ctx.load_verify_locations(cadata=chain)
+    try:
+        ctx.load_verify_locations(cadata=chain)
+    except ssl.SSLError as e:
+        log("  could not use the intermediate certificate for", host, repr(e)[:120])
+        return None
     SSL_CTX[host] = ctx
     log("  %s: added the intermediate certificate it does not send" % host)
     return ctx
