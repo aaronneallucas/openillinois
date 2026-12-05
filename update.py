@@ -84,13 +84,13 @@ class OutOfBudget(Exception):
     pass
 
 
-def http_get(url, headers=None, tries=4):
+def http_get(url, headers=None, tries=4, timeout=90, quiet=False):
     h = {"User-Agent": "OpenIllinois data collector (GitHub Actions)"}
     h.update(headers or {})
     last = None
     for i in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=90) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             last = e
@@ -100,18 +100,23 @@ def http_get(url, headers=None, tries=4):
                 if i == tries - 1:
                     raise OutOfBudget("rate limited")
                 time.sleep(wait)
-            elif e.code >= 500:
+            elif e.code >= 500 and i < tries - 1:
                 time.sleep(10 * (i + 1))
+            elif e.code >= 500:
+                raise
             else:
+                if quiet:
+                    raise
                 try:
                     detail = e.read().decode("utf-8", "replace")[:300]
                 except Exception:
                     detail = ""
                 log("  HTTP %s from %s: %s" % (e.code, url.split("?")[0], detail))
                 raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
             last = e
-            time.sleep(10 * (i + 1))
+            if i < tries - 1:
+                time.sleep(10 * (i + 1))
     raise last
 
 
@@ -634,29 +639,45 @@ def fetch_synopses(ga, status):
                 continue
             # bills with floor votes first, then the most recent activity
             todo.append((0 if rec.get("v") else 1, "" if rec.get("syd") else "0", rec.get("la", ""), mm.group(1), int(n)))
-    todo.sort(key=lambda t: (t[0], -int(t[2].replace("-", "") or 0)))
-    chunks, done, fails, today = {}, 0, 0, datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    rank = {"HB": 0, "SB": 0, "HJR": 1, "SJR": 1, "HJRCA": 1, "SJRCA": 1, "HR": 2, "SR": 2}
+    todo.sort(key=lambda t: (rank.get(t[3], 3), t[0], -int(t[2].replace("-", "") or 0)))   # bills first, voted ones first
+    chunks, done, fails, tried, miss, found, today = {}, 0, 0, 0, 0, False, datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    log("Synopses: %d bills to read from ilga.gov (up to %d this run)" % (len(todo), SYN_BUDGET))
     for _, _, _, ty, n in todo:
         if done >= SYN_BUDGET or time.time() - T0 > RUN_LIMIT:
             break
-        raw, got404 = None, 0
+        raw, got404, err = None, 0, ""
         for tpl in ILGA_XML:
             url = tpl.format(ga=ga, ty=ty, n=n)
             try:
-                raw = http_get(url, tries=2)
+                raw = http_get(url, tries=1, timeout=20, quiet=True)
                 break
             except urllib.error.HTTPError as e:
                 got404 += e.code == 404
-            except Exception:
-                pass
+                err = "HTTP %s" % e.code
+            except Exception as e:
+                err = repr(e)[:150]
+        tried += 1
         if raw is None and got404 == len(ILGA_XML):
+            if not found:
+                # no file yet this run: maybe the address is wrong, so don't mark the bill as having no synopsis
+                miss += 1
+                if miss >= 30:
+                    log("Synopses: the first %d bills all returned 404; ilga.gov may have moved the files (%s)" % (miss, url))
+                    break
+                continue
             raw = b""                    # no status file for this item (some resolutions and appointments)
-        fails = 0 if raw is not None else fails + 1
-        if fails >= 15:
-            log("Synopses: ilga.gov is not answering (%s); will try again next run" % url)
-            break
         if raw is None:
+            fails += 1
+            if fails == 1 or fails % 5 == 0:
+                log("  synopsis for %s%d failed: %s" % (ty, n, err))
+            if fails >= 6:
+                log("Synopses: stopping after %d failures in a row; ilga.gov may be down or refusing GitHub's servers" % fails)
+                break
             continue
+        fails = 0
+        if raw:
+            found = True
         xml = raw.decode("utf-8") if b"UTF-8" in raw[:80].upper() else raw.decode("latin-1")
         path = chunk_path(ga, ty, n)
         if path not in chunks:
@@ -667,6 +688,10 @@ def fetch_synopses(ga, status):
         rec["sy"] = parse_synopsis(xml) if xml else (rec.get("sy") or [])
         rec["syd"] = today
         done += 1
+        if done % 250 == 0:
+            log("  %d synopses read" % done)
+            for p, obj in chunks.items():      # save as we go, so a cancelled run keeps its work
+                save(p, obj)
         time.sleep(SYN_PAUSE)
     for p, obj in chunks.items():
         save(p, obj)
