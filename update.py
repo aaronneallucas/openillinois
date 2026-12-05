@@ -763,6 +763,8 @@ def fetch_synopses(ga, status):
                 break
             continue
         fails = 0
+        if raw and not found:
+            log("  first synopsis read: %s%d (%.1f s since start)" % (ty, n, time.time() - T0))
         if raw:
             found = True
         xml = raw.decode("utf-8") if b"UTF-8" in raw[:80].upper() else raw.decode("latin-1")
@@ -775,8 +777,8 @@ def fetch_synopses(ga, status):
         rec["sy"] = parse_synopsis(xml) if xml else (rec.get("sy") or [])
         rec["syd"] = today
         done += 1
-        if done % 250 == 0:
-            log("  %d synopses read" % done)
+        if done % 100 == 0:
+            log("  %d synopses read (%.0f min)" % (done, (time.time() - T0) / 60))
             for p, obj in chunks.items():      # save as we go, so a cancelled run keeps its work
                 save(p, obj)
         time.sleep(SYN_PAUSE)
