@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       req_budget:
-        description: "Max Open States API requests this run (20 bills per request)"
-        default: "100"
+        description: "Max Open States API requests this run (20 bills each; free tier allows 250 a day)"
+        default: "60"
       gas:
         description: "General Assemblies to update, comma separated (blank = the latest)"
         default: ""
@@ -43,7 +43,7 @@ jobs:
         env:
           OPENSTATES_API_KEY: ${{ secrets.OPENSTATES_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REQ_BUDGET: ${{ inputs.req_budget || '100' }}
+          REQ_BUDGET: ${{ inputs.req_budget || '60' }}
           GAS: ${{ inputs.gas }}
           FULL_REFRESH: ${{ inputs.full_refresh && '1' || '' }}
           SYN_BUDGET: ${{ inputs.syn_budget || '3000' }}

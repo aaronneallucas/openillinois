@@ -17,8 +17,8 @@ what is stored, so a run that stops early never leaves the site half-built.
 Environment
   OPENSTATES_API_KEY  required for bill and vote requests
   GAS                 General Assemblies to update, comma separated (default: the latest in ASSEMBLIES)
-  REQ_BUDGET          max Open States API requests this run (default 100)
-  REQ_PAUSE           seconds between API requests (default 1.5)
+  REQ_BUDGET          max Open States API requests this run (default 60; the free tier allows 250 a day)
+  REQ_PAUSE           seconds between API requests (default 6.5; the free tier allows 10 a minute)
   FULL_REFRESH        "1" re-reads every bill from the start (uses many requests; spread over several runs)
   RUN_LIMIT_MIN       stop starting new requests after this many minutes (default 50)
   PEOPLE_DIR          optional local copy of openstates/people/data/il (instead of downloading from GitHub)
@@ -42,8 +42,9 @@ CHUNK = 1000          # bills per file (data/ga/<ga>/bills/<TYPE>-<k>.json)
 
 T0 = time.time()
 KEY = os.environ.get("OPENSTATES_API_KEY", "").strip()
-BUDGET = int(os.environ.get("REQ_BUDGET") or 100)
-PAUSE = float(os.environ.get("REQ_PAUSE") or 1.5)
+# Open States' free tier allows 10 requests a minute and 250 a day (api-v3 auth.py, "default" tier)
+BUDGET = int(os.environ.get("REQ_BUDGET") or 60)
+PAUSE = float(os.environ.get("REQ_PAUSE") or 6.5)
 RUN_LIMIT = float(os.environ.get("RUN_LIMIT_MIN") or 50) * 60
 FULL = os.environ.get("FULL_REFRESH", "") in ("1", "true", "yes")
 MOCK = os.environ.get("OS_MOCK_DIR", "")
@@ -102,6 +103,11 @@ def http_get(url, headers=None, tries=4):
             elif e.code >= 500:
                 time.sleep(10 * (i + 1))
             else:
+                try:
+                    detail = e.read().decode("utf-8", "replace")[:300]
+                except Exception:
+                    detail = ""
+                log("  HTTP %s from %s: %s" % (e.code, url.split("?")[0], detail))
                 raise
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             last = e
@@ -549,7 +555,8 @@ def collect(ga, members, status):
             params = {"jurisdiction": JURISDICTION, "session": st["session"], "sort": "updated_asc", "per_page": PER_PAGE, "page": page,
                       "include": ["sponsorships", "actions", "votes", "abstracts", "sources"]}
             if cursor:
-                params["updated_since"] = cursor
+                # the API reads this with Python's fromisoformat, which (on its Python 3.9) rejects "Z" and time zones
+                params["updated_since"] = re.sub(r"[Zz]|[+-]\d\d:?\d\d$", "", cursor)[:19]
             j = api("/bills", params)
             res = j.get("results") or []
             pg = j.get("pagination") or {}
