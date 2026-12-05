@@ -9,6 +9,9 @@ Data comes from [Open States](https://openstates.org) (Plural Policy), which col
 
 ## Setup
 
+The whole site is fewer than 100 files, so it fits in one GitHub web upload. In the repository, choose **Add file → Upload files** and drag in everything from this folder, including the `data`, `.github` and `tests` folders. On a Mac, `.github` is hidden in Finder; press Cmd+Shift+. to show it. If it doesn't upload, choose **Add file → Create new file**, type `.github/workflows/update.yml` as the name, and paste in the file's contents.
+
+
 1. Create a new GitHub repository (for example `OpenIllinois`) and upload these files. If you use a different name, change `Site.REPO` near the top of `site.js`.
 2. Get a free Open States API key: sign in at https://open.pluralpolicy.com/accounts/profile/ and copy the key.
 3. In the repository, go to **Settings → Secrets and variables → Actions → New repository secret**. Name it `OPENSTATES_API_KEY` and paste the key.

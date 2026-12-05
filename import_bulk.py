@@ -128,6 +128,7 @@ def main():
                 U.log("  %d bills" % n)
     for p, obj in chunks.items():
         U.save(p, obj)
+    U.vote_flush()
     st = status.setdefault("ga", {}).setdefault(str(ga), {})
     st.update({"session": session or U.ASSEMBLIES[ga]["session"], "page": 1, "backfill_done": True, "bulk_file": os.path.basename(path),
                "bulk_made": gen.strftime("%Y-%m-%dT%H:%M:%SZ"),

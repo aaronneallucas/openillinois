@@ -37,7 +37,7 @@ JURISDICTION = "ocd-jurisdiction/country:us/state:il/government"
 API = "https://v3.openstates.org"
 OUT = "data"
 PER_PAGE = 20
-CHUNK = 250
+CHUNK = 1000          # bills per file (data/ga/<ga>/bills/<TYPE>-<k>.json)
 
 T0 = time.time()
 KEY = os.environ.get("OPENSTATES_API_KEY", "").strip()
@@ -363,6 +363,60 @@ def short_id(ocd):
     return (ocd or "").split("/")[-1]
 
 
+# ---- floor votes are kept 16 to a folder: data/ga/<ga>/votes/<first character of the vote id>.json
+VSTORE, VDIRTY = {}, set()
+
+
+def vote_path(ga, key):
+    return os.path.join(OUT, "ga", str(ga), "votes", key + ".json")
+
+
+def vote_bucket(ga, vid):
+    key = (vid[:1] or "_").lower()
+    if (ga, key) not in VSTORE:
+        VSTORE[(ga, key)] = load(vote_path(ga, key), {}) or {}
+    return key, VSTORE[(ga, key)]
+
+
+def pack_vote(rec):
+    """Internal form {pid: code} + dist {pid: district} -> stored form {uuid: [code, district]}."""
+    out = {k: v for k, v in rec.items() if k not in ("v", "dist", "_dirty")}
+    dist = rec.get("dist") or {}
+    out["v"] = {short_id(p): [c, dist.get(p, "")] for p, c in rec["v"].items()}
+    return out
+
+
+def unpack_vote(rec):
+    out = dict(rec)
+    out["v"] = {"ocd-person/" + u: x[0] for u, x in rec.get("v", {}).items()}
+    out["dist"] = {"ocd-person/" + u: x[1] for u, x in rec.get("v", {}).items() if x[1]}
+    return out
+
+
+def vote_put(ga, rec):
+    key, b = vote_bucket(ga, rec["id"])
+    b[rec["id"]] = pack_vote(rec)
+    VDIRTY.add((ga, key))
+
+
+def vote_has(ga, vid):
+    return vid in vote_bucket(ga, vid)[1]
+
+
+def vote_all(ga):
+    d = os.path.join(OUT, "ga", str(ga), "votes")
+    for f in os.listdir(d) if os.path.isdir(d) else []:
+        if re.match(r"^[0-9a-z_]\.json$", f):
+            vote_bucket(ga, f[0])
+    return [unpack_vote(r) for (g, _), b in VSTORE.items() if g == ga for r in b.values()]
+
+
+def vote_flush():
+    for ga, key in sorted(VDIRTY):
+        save(vote_path(ga, key), VSTORE[(ga, key)])
+    VDIRTY.clear()
+
+
 def process_bill(ga, b, members, match, chunks, votes_written):
     ty, n = bill_key(b.get("identifier"))
     if not ty:
@@ -394,12 +448,12 @@ def process_bill(ga, b, members, match, chunks, votes_written):
     for v in b.get("votes") or []:
         rec = floor_vote(ga, v, ty + str(n), b.get("title") or "", members, match)
         if rec:
-            save(os.path.join(OUT, "ga", str(ga), "votes", rec["id"] + ".json"), rec)
+            vote_put(ga, rec)
             votes_written.add(rec["id"])
             vids.append(rec["id"])
     old = chunks[path].get(str(n)) or {}
     for vid in old.get("v") or []:          # keep votes saved earlier that this response no longer lists
-        if vid not in vids and os.path.exists(os.path.join(OUT, "ga", str(ga), "votes", vid + ".json")):
+        if vid not in vids and vote_has(ga, vid):
             vids.append(vid)
     ab = ""
     for x in b.get("abstracts") or []:
@@ -518,6 +572,7 @@ def collect(ga, members, status):
     finally:
         for path, obj in chunks.items():
             save(path, obj)
+        vote_flush()
     st["last_run_bills"] = n_bills
     st["last_run_votes"] = len(votes_written)
     log("GA %d: %d bills read, %d floor votes saved, cursor %s" % (ga, n_bills, len(votes_written), st.get("cursor")))
@@ -566,14 +621,7 @@ def build(ga, members):
     g = os.path.join(OUT, "ga", str(ga))
     bills = all_bills(ga)
     # ---- votes
-    vdir = os.path.join(g, "votes")
-    votes = []
-    if os.path.isdir(vdir):
-        for f in os.listdir(vdir):
-            if f.endswith(".json"):
-                v = load(os.path.join(vdir, f))
-                if v and v.get("ch") in SEATS:
-                    votes.append(v)
+    votes = [v for v in vote_all(ga) if v.get("ch") in SEATS]
     # resolve people that could only be matched by name after the roster grew
     match = Matcher(members)
     for v in votes:
@@ -598,7 +646,8 @@ def build(ga, members):
                 dist[pid] = r[1]
         if dist != v.get("dist") or v.pop("_dirty", None):
             v["dist"] = dist
-            save(os.path.join(vdir, v["id"] + ".json"), v)
+            vote_put(ga, v)
+    vote_flush()
     votes.sort(key=lambda v: (v.get("date") or "", v["id"]))
     dirs = {}
     for ch in SEATS:
@@ -633,7 +682,7 @@ def build(ga, members):
             pids.update(v["v"].keys())
         # matrix: one character per vote for every member who appears in this chamber
         rows = {}
-        for pid in pids:
+        for pid in sorted(pids):
             p = (members.get(pid, {}).get("p") or "I").lower()
             s = []
             for v, maj, c in cols:
@@ -692,9 +741,17 @@ def build(ga, members):
     recent.sort(key=lambda r: (r[6] or "", r[0], r[1]), reverse=True)
     save(os.path.join(bdir, "_recent.json"), recent[:600])
     save(os.path.join(bdir, "_types.json"), {ty: len(r) for ty, r in sorted(lists.items(), key=lambda kv: -len(kv[1]))})
+    # sponsored / cosponsored bills, 16 files keyed by the first character of the member id
     mdir = os.path.join(g, "members")
+    os.makedirs(mdir, exist_ok=True)
+    for f in os.listdir(mdir):
+        os.remove(os.path.join(mdir, f))
+    buckets = {}
     for pid, e in spons.items():
-        save(os.path.join(mdir, short_id(pid) + ".json"), e)
+        u = short_id(pid)
+        buckets.setdefault(u[:1], {})[u] = e
+    for k, b in buckets.items():
+        save(os.path.join(mdir, k + ".json"), b)
     # ---- directory: everyone who voted or sponsored in this GA
     # one entry per member and chamber (someone appointed from the House to the Senate appears in both)
     a = ASSEMBLIES[ga]
@@ -715,7 +772,7 @@ def build(ga, members):
                     "ch": ch, "d": (r[1] if r else m.get("d", "")), "cur": cur, "img": m.get("img", ""),
                     "from": r[2] if r else "", "to": r[3] if r else "",
                     "s": st, "sp": len((spons.get(pid) or {}).get("sp", [])), "co": len((spons.get(pid) or {}).get("co", []))})
-    out.sort(key=lambda r: (r["ch"], r["l"].lower()))
+    out.sort(key=lambda r: (r["ch"], r["l"].lower(), r["id"]))
     save(os.path.join(g, "directory.json"), {"members": out})
     vday = {"house": {}, "senate": {}}
     for v in votes:
@@ -784,6 +841,9 @@ def main():
         if ga not in ASSEMBLIES:
             log("Unknown General Assembly %s; add it to ASSEMBLIES first" % ga)
             continue
+        if not KEY and not MOCK:
+            log("OPENSTATES_API_KEY is not set; skipping the bill update and rebuilding from saved data")
+            break
         try:
             collect(ga, members, status)
         except OutOfBudget as e:

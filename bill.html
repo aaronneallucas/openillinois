@@ -41,7 +41,7 @@
     var name=m?Site.who({ch:m.ch,n:m.n}):s[1];
     return"<li>"+(s[0]&&m?'<a href="'+Site.memberHref(s[0],ga)+'">'+esc(name)+"</a> "+Site.badge(m.p):esc(name))+' <span class="bd">'+(s[2]?"Chief sponsor":esc(s[3]&&s[3]!=="cosponsor"?s[3]:"Cosponsor"))+(m&&m.d?" · District "+esc(m.d):"")+"</span></li>"}).join("")+"</ul>":'<p class="small">No sponsors listed.</p>';
   var vs=[];
-  for(const id of b.v||[]){try{var v=await Site.json("data/ga/"+ga+"/votes/"+id+".json");
+  for(const id of b.v||[]){try{var v=await Site.vote(ga,id);if(!v)continue;
     var c={yes:0,no:0};Object.keys(v.v).forEach(function(k){if(v.v[k]==="Y")c.yes++;if(v.v[k]==="N")c.no++});(v.x||[]).forEach(function(x){if(x[1]==="Y")c.yes++;if(x[1]==="N")c.no++});
     vs.push({id:id,ch:v.ch,date:v.date,m:v.m,r:v.r,yes:c.yes,no:c.no})}catch(e){}}
   vs.sort(function(a,b){return String(a.date).localeCompare(String(b.date))});

@@ -59,7 +59,8 @@ function light(x){var c=color(x);return c===HEX.VAC||c==="#ecece6"||c===HEX.dN||
   Site.nav("votes");
   var g=await Site.pickGA();GA=g.ga;
   var id=Site.qs().get("id");
-  try{V=await Site.json("data/ga/"+GA+"/votes/"+encodeURIComponent(id)+".json")}catch(e){document.getElementById("ht").textContent="Vote not found";return}
+  V=await Site.vote(GA,id||"");
+  if(!V){document.getElementById("ht").textContent="Vote not found";return}
   DIR=await Site.directory(GA);
   var ch=V.ch,R=Site.resultPill(V.r);
   document.title=Site.billLabel(V.b)+" — "+Site.chamberName(ch)+" vote";

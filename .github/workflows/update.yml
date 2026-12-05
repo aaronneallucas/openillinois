@@ -1,0 +1,62 @@
+name: Update data
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"     # every 6 hours (UTC)
+  workflow_dispatch:
+    inputs:
+      req_budget:
+        description: "Max Open States API requests this run (20 bills per request)"
+        default: "100"
+      gas:
+        description: "General Assemblies to update, comma separated (blank = the latest)"
+        default: ""
+      full_refresh:
+        description: "Re-read every bill from the start (spread over several runs)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - name: Collect data
+        env:
+          OPENSTATES_API_KEY: ${{ secrets.OPENSTATES_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQ_BUDGET: ${{ inputs.req_budget || '100' }}
+          GAS: ${{ inputs.gas }}
+          FULL_REFRESH: ${{ inputs.full_refresh && '1' || '' }}
+          RUN_LIMIT_MIN: "50"
+        run: python update.py
+      - name: Commit changes
+        if: always()
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then
+            echo "No new data to commit."
+            exit 0
+          fi
+          git commit -m "Update data"
+          for attempt in 1 2 3 4 5; do
+            git pull --rebase origin main && git push && exit 0
+            echo "Push attempt $attempt failed; retrying in 10 seconds"
+            git rebase --abort 2>/dev/null || true
+            sleep 10
+          done
+          exit 1

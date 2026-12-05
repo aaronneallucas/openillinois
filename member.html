@@ -97,7 +97,7 @@ var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present
   document.getElementById("dlv").onclick=function(){Site.saveFile(ME.n.replace(/[^A-Za-z0-9]+/g,"-")+"-votes-"+ga+".csv",Site.csv(["Date","Bill","Title","Motion","Result","Member voted","Against party","Maverick points"],
     cur.map(function(r){return[r.v.date,Site.billLabel(r.v.b),r.v.t,r.v.m,r.v.r,(LABEL[r.c]||[""])[0],"YN".indexOf(r.c)>-1?"yes":"",r.mv||""]})))};
   // bills
-  var B={sp:[],co:[]};try{B=await Site.json("data/ga/"+ga+"/members/"+pid+".json")}catch(e){}
+  var B=await Site.sponsored(ga,pid);
   function bl(arr){return arr.slice().sort(function(a,b){return(b[4]||"").localeCompare(a[4]||"")}).map(function(b){
     return'<li><a class="bn" href="'+Site.billHref(ga,b[0])+'">'+esc(Site.billLabel(b[0]))+"</a> "+Site.statusPill(b[3])+" "+esc(b[1])+' <span class="bd">· filed '+Site.fmtDate(b[2])+"</span></li>"}).join("")||'<li class="small">None.</li>'}
   document.getElementById("sh").textContent=B.sp.length+" bills and resolutions where "+ME.n+" is the chief sponsor, latest activity first.";

@@ -67,8 +67,25 @@
   Site.bill = async function (ga, b) {
     var p = Site.billParts(b);
     if (!p) return null;
-    try { var j = await Site.json("data/ga/" + ga + "/bills/" + p.ty + "-" + Math.floor((p.n - 1) / 250) + ".json"); return j[String(p.n)] || null; }
+    try { var j = await Site.json("data/ga/" + ga + "/bills/" + p.ty + "-" + Math.floor((p.n - 1) / 1000) + ".json"); return j[String(p.n)] || null; }
     catch (e) { return null; }
+  };
+  /* one floor vote, from data/ga/<ga>/votes/<first character of id>.json; v = {member id: code}, dist = {member id: district} */
+  var VB = {};
+  Site.vote = async function (ga, id) {
+    var k = ga + "/" + String(id).charAt(0).toLowerCase();
+    if (!VB[k]) VB[k] = Site.json("data/ga/" + ga + "/votes/" + String(id).charAt(0).toLowerCase() + ".json").catch(function () { return {}; });
+    var r = (await VB[k])[id];
+    if (!r) return null;
+    var o = Object.assign({}, r), v = {}, dist = {};
+    Object.keys(r.v || {}).forEach(function (u) { var pid = "ocd-person/" + u; v[pid] = r.v[u][0]; if (r.v[u][1]) dist[pid] = r.v[u][1]; });
+    o.v = v; o.dist = dist;
+    return o;
+  };
+  /* bills a member sponsored and cosponsored */
+  Site.sponsored = async function (ga, id) {
+    var u = Site.pid(id);
+    try { return (await Site.json("data/ga/" + ga + "/members/" + u.charAt(0) + ".json"))[u] || {sp: [], co: []}; } catch (e) { return {sp: [], co: []}; }
   };
   /* members directory for a GA: {list, byId (full id), byPid (short id)} */
   var DIRS = {};
