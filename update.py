@@ -25,7 +25,7 @@ Environment
   SYN_BUDGET          max bill status files read from ilga.gov for synopses this run (default 3000; 0 skips)
   OS_MOCK_DIR         testing only: read API responses from JSON files in this folder instead of the web
 """
-import csv, io, json, os, re, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
+import csv, io, json, os, re, ssl, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 # General Assemblies this site knows about. Add an entry to collect another one (see README).
@@ -84,13 +84,72 @@ class OutOfBudget(Exception):
     pass
 
 
+# Some servers (ilga.gov among them) send their certificate without the intermediate certificate that links it to
+# a trusted root. Browsers download the missing one from the address in the certificate ("CA Issuers"); Python does
+# not, and fails with CERTIFICATE_VERIFY_FAILED. This does what browsers do, and the connection is still verified.
+SSL_CTX = {}
+
+
+def _der_or_pem(raw):
+    return raw.decode("ascii", "replace") if raw.lstrip().startswith(b"-----BEGIN") else ssl.DER_cert_to_PEM_cert(raw)
+
+
+def _issuers(pem):
+    with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as f:
+        f.write(pem)
+    try:
+        return list(ssl._ssl._test_decode_cert(f.name).get("caIssuers") or [])
+    except Exception:
+        return []
+    finally:
+        os.unlink(f.name)
+
+
+def ssl_context_for(host):
+    """A verifying SSL context that also trusts the intermediate certificates the server forgot to send."""
+    if host in SSL_CTX:
+        return SSL_CTX[host]
+    SSL_CTX[host] = None
+    try:
+        pem = ssl.get_server_certificate((host, 443), timeout=20)
+    except TypeError:                       # Python < 3.10 has no timeout argument
+        pem = ssl.get_server_certificate((host, 443))
+    except Exception as e:
+        log("  could not read the certificate of", host, repr(e)[:120])
+        return None
+    chain, todo = "", _issuers(pem)
+    for _ in range(3):                      # at most three missing levels
+        if not todo:
+            break
+        url = todo.pop(0)
+        try:
+            with urllib.request.urlopen(url, timeout=20) as r:
+                cert = _der_or_pem(r.read())
+        except Exception as e:
+            log("  could not download intermediate certificate", url, repr(e)[:120])
+            break
+        chain += cert
+        todo = _issuers(cert)
+    if not chain:
+        return None
+    ctx = ssl.create_default_context()
+    ctx.load_verify_locations(cadata=chain)
+    SSL_CTX[host] = ctx
+    log("  %s: added the intermediate certificate it does not send" % host)
+    return ctx
+
+
 def http_get(url, headers=None, tries=4, timeout=90, quiet=False):
     h = {"User-Agent": "OpenIllinois data collector (GitHub Actions)"}
     h.update(headers or {})
     last = None
-    for i in range(tries):
+    host = urllib.parse.urlsplit(url).hostname or ""
+    for i in range(tries + 1):
+        if i == tries and not (isinstance(last, urllib.error.URLError) and isinstance(getattr(last, "reason", None), ssl.SSLCertVerificationError)):
+            break
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
+            ctx = SSL_CTX.get(host)
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout, context=ctx) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             last = e
@@ -115,7 +174,10 @@ def http_get(url, headers=None, tries=4, timeout=90, quiet=False):
                 raise
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
             last = e
-            if i < tries - 1:
+            if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError) and host not in SSL_CTX:
+                if ssl_context_for(host):
+                    continue                # try again at once with the completed chain
+            elif i < tries - 1:
                 time.sleep(10 * (i + 1))
     raise last
 
