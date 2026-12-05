@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Member</title>
+<link rel="stylesheet" href="site.css">
+<style>body{max-width:1200px}.tbl td a{text-decoration:none}.tbl td a:hover{text-decoration:underline}</style>
+</head>
+<body>
+<div id="nav"></div>
+<p class="small" style="margin-bottom:0"><a id="back" href="members.html">&larr; All members</a></p>
+<img id="photo" class="photo" alt="" style="display:none">
+<h1 id="h">Member</h1>
+<p class="sub" id="sub"></p>
+<div class="panel cnt" id="contact" style="display:none"><h2>Contact</h2><dl id="cdl"></dl></div>
+<div class="cards" id="cards"></div>
+<div class="ptabs" id="ptabs">
+  <button data-t="votes" class="on">Voting record</button><button data-t="spons">Sponsored</button><button data-t="cospons">Cosponsored</button><button data-t="sim">Similar members</button>
+</div>
+<div id="p-votes">
+  <div class="chips" id="vf"></div>
+  <input id="vq" type="search" placeholder="Search this member's votes (bill, title, motion)" style="margin-bottom:10px">
+  <div id="vp1"></div>
+  <div class="tblwrap"><table class="tbl"><thead><tr><th>Date</th><th>Bill</th><th>Motion</th><th>Result</th><th>Voted</th><th>vs. party</th><th class="num">Maverick pts</th></tr></thead><tbody id="vb"></tbody></table></div>
+  <div id="vp2"></div>
+  <p class="small"><button id="dlv" type="button">Download voting record (CSV)</button></p>
+</div>
+<div id="p-spons" style="display:none"><p class="small" id="sh"></p><ul class="blist" id="sl"></ul></div>
+<div id="p-cospons" style="display:none"><p class="small" id="ch"></p><ul class="blist" id="cl"></ul></div>
+<div id="p-sim" style="display:none">
+  <p class="small" id="simh"></p>
+  <div class="two"><div><h2 class="cy">Votes most like this member</h2><ul class="blist" id="simtop"></ul></div><div><h2 class="cn">Votes least like this member</h2><ul class="blist" id="simlow"></ul></div></div>
+</div>
+<script src="site.js"></script>
+<script>
+var esc=Site.esc;
+var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present","cg"],m:["Not voting","cg"]};
+(async function(){
+  Site.nav("members");
+  var g=await Site.pickGA(),ga=g.ga,pid=Site.qs().get("id"),D=await Site.directory(ga),qch=Site.qs().get("chamber"),ME=qch?D.entry(pid,qch):D.byPid[pid];
+  if(!ME){document.getElementById("h").textContent="Member not found in the "+Site.gaName(ga);return}
+  var ch=ME.ch,s=ME.s||{},R=Site.ranks(D.list,ch);
+  document.title=Site.who(ME)+" — "+Site.NAME;
+  document.getElementById("h").textContent=Site.who(ME);
+  document.getElementById("back").href="members.html?chamber="+ch+"&ga="+ga;
+  var other=(D.all[pid]||[]).filter(function(x){return x.ch!==ch});
+  document.getElementById("sub").innerHTML=Site.badge(ME.p)+" "+(Site.PARTY[ME.p]||"")+" · "+Site.chamberName(ch)+" District "+esc(ME.d)+" · "+Site.gaName(ga)+
+    (ME.cur?"":" · served "+(ME.from&&ME.from>g.start?"from "+Site.fmtDate(ME.from)+" ":"")+(ME.to?"until "+Site.fmtDate(ME.to):""))+
+    other.map(function(o){return' · <a href="'+Site.memberHref(o.id,ga,o.ch)+'">also served in the '+Site.chamberName(o.ch)+"</a>"}).join("");
+  var all={};try{all=(await Site.json("data/members.json")).members||{}}catch(e){}
+  var info=all[ME.id]||{};
+  if(info.img&&/^https:\/\//.test(info.img)){var ph=document.getElementById("photo");ph.src=info.img;ph.alt=ME.n;ph.style.display="";ph.onerror=function(){ph.style.display="none"}}
+  var rows=[];
+  function link(u,t){return/^https?:\/\//.test(u)?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+esc(t||u)+"</a>":esc(u)}
+  if(info.ca||info.cv)rows.push(["Springfield office",esc(info.ca||"")+(info.cv?"<br>"+esc(info.cv):"")]);
+  if(info.da||info.dv)rows.push(["District office",esc(info.da||"")+(info.dv?"<br>"+esc(info.dv):"")]);
+  if(info.em)rows.push(["Email",'<a href="mailto:'+esc(info.em)+'">'+esc(info.em)+"</a>"]);
+  if(info.w)rows.push(["Website",link(info.w)]);
+  var X=info.x||{},soc={twitter:"https://x.com/",facebook:"https://www.facebook.com/",instagram:"https://www.instagram.com/",youtube:"https://www.youtube.com/"};
+  var sl=Object.keys(X).map(function(k2){return link(/^https?:/.test(X[k2])?X[k2]:soc[k2]+X[k2],k2.charAt(0).toUpperCase()+k2.slice(1))});
+  if(sl.length)rows.push(["Social media",sl.join(" · ")]);
+  if(rows.length&&ME.cur){document.getElementById("contact").style.display="";document.getElementById("cdl").innerHTML=rows.map(function(r){return"<dt>"+r[0]+"</dt><dd>"+r[1]+"</dd>"}).join("")}
+  function card(k,v,d){return'<div class="card"><div class="k">'+k+'</div><div class="v">'+v+'</div><div class="d">'+(d||"")+"</div></div>"}
+  document.getElementById("cards").innerHTML=card("Votes",(s.eligible||0).toLocaleString(),(s.yes||0)+" yes · "+(s.no||0)+" no · "+(s.present||0)+" present")+
+    card("Missed votes",Site.pct(s.missed,s.eligible),(s.missed||0)+" missed · rank "+Site.rankText(R,"missed",ME.id))+
+    card("Against party",Site.pct(s.against,s.partyVotes),(s.against||0)+" votes · rank "+Site.rankText(R,"against",ME.id))+
+    card("Maverick score",(s.maverick||0).toLocaleString(),"rank "+Site.rankText(R,"maverick",ME.id))+
+    card("Bills sponsored",ME.sp||0,(ME.co||0)+" cosponsored");
+  document.querySelectorAll("#ptabs button").forEach(function(b){b.onclick=function(){
+    document.querySelectorAll("#ptabs button").forEach(function(x){x.classList.toggle("on",x===b)});
+    ["votes","spons","cospons","sim"].forEach(function(t){document.getElementById("p-"+t).style.display=t===b.dataset.t?"":"none"})}});
+  // voting record
+  var MX={votes:[],members:{}},IDX={};
+  try{MX=await Site.json("data/ga/"+ga+"/"+ch+"/matrix.json");(await Site.json("data/ga/"+ga+"/"+ch+"/index.json")).forEach(function(v){IDX[v.id]=v})}catch(e){}
+  var mine=MX.members[ME.id]||"",VR=[];
+  MX.votes.forEach(function(id,i){var c=mine[i];if(!c||c==="-")return;var v=IDX[id]||{id:id};
+    var mv=0;if(c==="Y"||c==="N"){var p=(ME.p||"i").toLowerCase();mv=Math.abs((v[p+"Y"]||0)-(v[p+"N"]||0))}
+    VR.push({v:v,c:c,mv:mv})});
+  VR.reverse();
+  var vf="all",draw=Site.paged(document.getElementById("vb"),[document.getElementById("vp1"),document.getElementById("vp2")],50),cur=[];
+  function row(r){var v=r.v,L=LABEL[r.c]||["?",""],rp=Site.resultPill(v.r);
+    return"<tr><td>"+Site.fmtDate(v.date)+'</td><td><a href="'+Site.voteHref(ga,v.id)+'"><b>'+esc(Site.billLabel(v.b))+"</b></a><div class=\"small\" style=\"margin:0\">"+esc(Site.clip(v.t,90))+"</div></td><td>"+esc(v.m||"")+
+      "</td><td>"+(rp?'<span class="'+(rp.c==="y"?"cy":rp.c==="n"?"cn":"cg")+'">'+rp.text+"</span>":"")+'</td><td class="'+L[1]+'"><b>'+L[0]+"</b></td><td>"+(r.c==="Y"||r.c==="N"?'<span class="cn">Against</span>':r.c==="y"||r.c==="n"?"With":"")+
+      '</td><td class="num">'+(r.mv||"")+"</td></tr>"}
+  function apply(){
+    var terms=document.getElementById("vq").value.toLowerCase().split(/\s+/).filter(Boolean);
+    cur=VR.filter(function(r){if(vf==="against"&&"YN".indexOf(r.c)<0)return false;if(vf==="missed"&&r.c!=="m")return false;
+      var hay=(r.v.b+" "+Site.billLabel(r.v.b)+" "+(r.v.t||"")+" "+(r.v.m||"")).toLowerCase();return terms.every(function(t){return hay.indexOf(t)>-1})});
+    document.querySelectorAll("#vf button").forEach(function(b){b.classList.toggle("on",b.dataset.f===vf)});
+    draw(cur,row);
+    if(!cur.length)document.getElementById("vb").innerHTML='<tr><td colspan="7" class="small">No votes to show.</td></tr>';
+  }
+  document.getElementById("vf").innerHTML=[["all","All votes ("+VR.length+")"],["against","Against party ("+(s.against||0)+")"],["missed","Missed ("+(s.missed||0)+")"]].map(function(f){return'<button type="button" data-f="'+f[0]+'">'+f[1]+"</button>"}).join("");
+  document.querySelectorAll("#vf button").forEach(function(b){b.onclick=function(){vf=b.dataset.f;apply()}});
+  document.getElementById("vq").oninput=apply;apply();
+  document.getElementById("dlv").onclick=function(){Site.saveFile(ME.n.replace(/[^A-Za-z0-9]+/g,"-")+"-votes-"+ga+".csv",Site.csv(["Date","Bill","Title","Motion","Result","Member voted","Against party","Maverick points"],
+    cur.map(function(r){return[r.v.date,Site.billLabel(r.v.b),r.v.t,r.v.m,r.v.r,(LABEL[r.c]||[""])[0],"YN".indexOf(r.c)>-1?"yes":"",r.mv||""]})))};
+  // bills
+  var B={sp:[],co:[]};try{B=await Site.json("data/ga/"+ga+"/members/"+pid+".json")}catch(e){}
+  function bl(arr){return arr.slice().sort(function(a,b){return(b[4]||"").localeCompare(a[4]||"")}).map(function(b){
+    return'<li><a class="bn" href="'+Site.billHref(ga,b[0])+'">'+esc(Site.billLabel(b[0]))+"</a> "+Site.statusPill(b[3])+" "+esc(b[1])+' <span class="bd">· filed '+Site.fmtDate(b[2])+"</span></li>"}).join("")||'<li class="small">None.</li>'}
+  document.getElementById("sh").textContent=B.sp.length+" bills and resolutions where "+ME.n+" is the chief sponsor, latest activity first.";
+  document.getElementById("ch").textContent=B.co.length+" bills and resolutions "+ME.n+" cosponsored.";
+  document.getElementById("sl").innerHTML=bl(B.sp);document.getElementById("cl").innerHTML=bl(B.co);
+  // similar members
+  var sim=mine?Site.similar(MX.members,mine,ME.id):[];
+  sim.sort(function(a,b){return b.pct-a.pct});
+  function sl2(arr){return arr.map(function(x){var m=D.byId[x.id]||{n:x.id};return'<li><a href="'+Site.memberHref(x.id,ga)+'">'+esc(m.n)+"</a> "+Site.badge(m.p)+' <span class="bd">District '+esc(m.d||"")+"</span> — <b>"+x.pct.toFixed(1)+"%</b> alike <span class=\"bd\">("+x.same+" of "+x.common+")</span></li>"}).join("")||'<li class="small">Not enough votes in common yet.</li>'}
+  document.getElementById("simh").textContent="Share of roll calls, among those where both cast Yes or No, on which the two voted the same way.";
+  document.getElementById("simtop").innerHTML=sl2(sim.slice(0,10));document.getElementById("simlow").innerHTML=sl2(sim.slice(-10).reverse());
+})();
+</script>
+</body>
+</html>

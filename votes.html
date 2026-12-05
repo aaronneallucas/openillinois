@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Votes</title>
+<link rel="stylesheet" href="site.css">
+<style>body{max-width:1200px}</style>
+</head>
+<body>
+<div id="nav"></div>
+<h1 id="h">Votes</h1>
+<p class="sub" id="sub"></p>
+<div class="chips" id="chs"></div>
+<input id="q" type="search" placeholder="Search by bill number, title or motion">
+<div class="chips" id="f"></div>
+<div id="pg1"></div>
+<div id="list"></div>
+<div id="pg2"></div>
+<p class="small"><button id="dcsv" type="button">Download this list (CSV)</button></p>
+<script src="site.js"></script>
+<script>
+(async function(){
+  Site.nav("votes");
+  var g=await Site.pickGA(),ga=g.ga,qs=Site.qs(),ch=qs.get("chamber")==="senate"?"senate":"house",esc=Site.esc,flt="all";
+  document.title=Site.chamberName(ch)+" votes — "+Site.NAME;
+  document.getElementById("h").textContent=Site.chamberName(ch)+" roll call votes";
+  document.getElementById("chs").innerHTML=["house","senate"].map(function(c){return'<a class="chip'+(c===ch?' role':'')+'" href="votes.html?chamber='+c+'&ga='+ga+'">'+Site.chamberName(c)+'</a>'}).join("");
+  var idx=[];try{idx=await Site.json("data/ga/"+ga+"/"+ch+"/index.json")}catch(e){}
+  document.getElementById("sub").textContent=Site.gaName(ga)+" ("+g.years+") · "+idx.length.toLocaleString()+" floor roll calls, newest first.";
+  var draw=Site.paged(document.getElementById("list"),[document.getElementById("pg1"),document.getElementById("pg2")],50);
+  var F=[["all","All"],["pass","Passed"],["fail","Failed"],["close","Close (margin under 10)"],["split","Party-line"]];
+  var cur=[];
+  function apply(){
+    var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean);
+    cur=idx.filter(function(v){
+      var rp=Site.resultPill(v.r);
+      if(flt==="pass"&&!(rp&&rp.c==="y"))return false;
+      if(flt==="fail"&&!(rp&&rp.c==="n"))return false;
+      if(flt==="close"&&Math.abs(v.yes-v.no)>=10)return false;
+      if(flt==="split"){var dm=v.dY>v.dN?"Y":"N",rm=v.rY>v.rN?"Y":"N";if(dm===rm||Math.min(v.dY,v.dN)>2||Math.min(v.rY,v.rN)>2)return false}
+      var hay=(v.b+" "+Site.billLabel(v.b)+" "+(v.t||"")+" "+(v.m||"")).toLowerCase();
+      return terms.every(function(t){return hay.indexOf(t)>-1});});
+    document.querySelectorAll("#f button").forEach(function(b){b.classList.toggle("on",b.dataset.f===flt)});
+    draw(cur,function(v){return Site.voteRow(ga,v)});
+  }
+  document.getElementById("f").innerHTML=F.map(function(x){return'<button type="button" data-f="'+x[0]+'">'+x[1]+'</button>'}).join("");
+  document.querySelectorAll("#f button").forEach(function(b){b.onclick=function(){flt=b.dataset.f;apply()}});
+  document.getElementById("q").oninput=apply;
+  document.getElementById("dcsv").onclick=function(){
+    Site.saveFile("illinois-"+ch+"-votes-"+ga+".csv",Site.csv(["Date","Bill","Motion","Result","Yes","No","Present","Not voting","Dem yes","Dem no","Rep yes","Rep no","Title","Page"],
+      cur.map(function(v){return[v.date,Site.billLabel(v.b),v.m,v.r,v.yes,v.no,v.p,v.nv,v.dY,v.dN,v.rY,v.rN,v.t,new URL(Site.voteHref(ga,v.id),location.href).href]})));};
+  apply();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rep. You</title>
+<link rel="stylesheet" href="site.css">
+<style>body{max-width:1200px}.yrow{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-bottom:6px}.yrow .yl{flex:1;min-width:0}.yrow .yb2{display:flex;gap:6px;flex:none}</style>
+</head>
+<body>
+<div id="nav"></div>
+<h1>Rep. You</h1>
+<p class="sub">Mark how you would have voted on floor roll calls in the current General Assembly, and see which legislators vote most like you. Your picks stay in this browser only.</p>
+<div class="yb" id="onbar"></div>
+<div id="main" style="display:none">
+  <div class="chips" id="chs"></div>
+  <div class="cards" id="cards"></div>
+  <div class="two">
+    <div><h2 class="cy">Legislators most like you</h2><ul class="blist" id="top"></ul></div>
+    <div><h2 class="cn">Legislators least like you</h2><ul class="blist" id="low"></ul></div>
+  </div>
+  <div class="panel"><h2>Vote on roll calls</h2>
+    <div class="chips" id="vf"></div>
+    <input id="q" type="search" placeholder="Search votes by bill, title or motion" style="margin-bottom:10px">
+    <div id="pg1"></div><div id="list"></div><div id="pg2"></div>
+  </div>
+  <p class="small"><button id="exp" type="button">Export my votes (CSV)</button> <label class="small" style="margin:0">Import CSV <input id="imp" type="file" accept=".csv,text/csv" style="width:auto;border:0"></label> <button id="clr" type="button">Clear all my votes</button> <span id="impmsg"></span></p>
+</div>
+<script src="site.js"></script>
+<script>
+(async function(){
+  Site.nav("you");
+  var a=await Site.assemblies(),ga=a.latest,qs=Site.qs(),ch=qs.get("chamber")==="senate"?"senate":"house",esc=Site.esc,vf="all";
+  function onbar(){var on=Site.you.on();document.getElementById("onbar").innerHTML=on?"<b>Rep. You is on.</b> Yes/No buttons also appear on each vote page. <button class=\"yv\" id=\"tog\">Turn off</button>":
+    "<b>Rep. You is off.</b> <button class=\"yv y on\" id=\"tog\">Turn on</button>";
+    document.getElementById("tog").onclick=function(){Site.you.setOn(!on);onbar();document.getElementById("main").style.display=Site.you.on()?"":"none";if(Site.you.on())profile()};
+    document.getElementById("main").style.display=on?"":"none"}
+  onbar();
+  document.getElementById("chs").innerHTML=["house","senate"].map(function(c){return'<a class="chip'+(c===ch?' role':'')+'" href="you.html?chamber='+c+'">Compare me with the '+Site.chamberName(c)+"</a>"}).join("");
+  var D=await Site.directory(ga),MX={votes:[],members:{}},idx=[];
+  try{MX=await Site.json("data/ga/"+ga+"/"+ch+"/matrix.json");idx=await Site.json("data/ga/"+ga+"/"+ch+"/index.json")}catch(e){}
+  function profile(){
+    var vec=Site.you.vec(MX,ga,ch),n=Site.you.count(ga,ch);
+    var sims=Site.similar(MX.members,vec,null).filter(function(x){return D.byId[x.id]});
+    sims.sort(function(x,y){return y.pct-x.pct});
+    var party={D:[0,0],R:[0,0]};
+    sims.forEach(function(x){var m=D.byId[x.id];if(party[m.p]){party[m.p][0]+=x.same;party[m.p][1]+=x.common}});
+    function card(k,v,d){return'<div class="card"><div class="k">'+k+'</div><div class="v">'+v+'</div><div class="d">'+(d||"")+"</div></div>"}
+    document.getElementById("cards").innerHTML=card("Your votes",n,"in the "+Site.chamberName(ch)+", "+Site.gaName(ga))+
+      card("Agree with Democrats",party.D[1]?Site.pct(party.D[0],party.D[1]):"—","average over all Democratic members")+
+      card("Agree with Republicans",party.R[1]?Site.pct(party.R[0],party.R[1]):"—","average over all Republican members");
+    function li(x){var m=D.byId[x.id];return'<li><a href="'+Site.memberHref(x.id,ga)+'">'+esc(Site.who(m))+"</a> "+Site.badge(m.p)+' <span class="bd">District '+esc(m.d)+"</span> — <b>"+x.pct.toFixed(1)+'%</b> <span class="bd">('+x.same+" of "+x.common+")</span></li>"}
+    var none='<li class="small">Vote on at least 5 roll calls below to see matches.</li>';
+    document.getElementById("top").innerHTML=sims.slice(0,8).map(li).join("")||none;
+    document.getElementById("low").innerHTML=sims.slice(-8).reverse().map(li).join("")||none;
+  }
+  var draw=Site.paged(document.getElementById("list"),[document.getElementById("pg1"),document.getElementById("pg2")],25);
+  function row(v){var cur=Site.you.get(ga,ch,v.id),rp=Site.resultPill(v.r);
+    return'<div class="yrow"><div class="yl"><a href="'+Site.voteHref(ga,v.id)+'"><b>'+esc(Site.billLabel(v.b))+"</b></a> — "+esc(v.m||"")+(rp?' <span class="'+(rp.c==="y"?"cy":"cn")+'">'+rp.text+"</span>":"")+
+      '<div class="small" style="margin:2px 0 0">'+Site.fmtDate(v.date)+" · "+esc(Site.clip(v.t,110))+'</div></div><div class="yb2" data-id="'+esc(v.id)+'"><button class="yv y'+(cur>0?" on":"")+'" data-v="1">Yes</button><button class="yv n'+(cur<0?" on":"")+'" data-v="-1">No</button></div></div>'}
+  function apply(){
+    var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean);
+    var rows=idx.filter(function(v){var c=Site.you.get(ga,ch,v.id);if(vf==="todo"&&c)return false;if(vf==="done"&&!c)return false;
+      var hay=(v.b+" "+Site.billLabel(v.b)+" "+(v.t||"")+" "+(v.m||"")).toLowerCase();return terms.every(function(t){return hay.indexOf(t)>-1})});
+    document.querySelectorAll("#vf button").forEach(function(b){b.classList.toggle("on",b.dataset.f===vf)});
+    draw(rows,row);
+  }
+  document.getElementById("list").addEventListener("click",function(e){var b=e.target.closest("button[data-v]");if(!b)return;
+    var box=b.parentNode,id=box.dataset.id,v=+b.dataset.v,cur=Site.you.get(ga,ch,id);
+    Site.you.set(ga,ch,id,cur===v?0:v);
+    box.querySelectorAll("button").forEach(function(x){x.classList.toggle("on",Site.you.get(ga,ch,id)===+x.dataset.v)});
+    profile()});
+  document.getElementById("vf").innerHTML=[["all","All"],["todo","Not yet voted"],["done","My votes"]].map(function(f){return'<button type="button" data-f="'+f[0]+'">'+f[1]+"</button>"}).join("");
+  document.querySelectorAll("#vf button").forEach(function(b){b.onclick=function(){vf=b.dataset.f;apply()}});
+  document.getElementById("q").oninput=apply;
+  document.getElementById("exp").onclick=function(){Site.saveFile("rep-you-illinois.csv",Site.you.csv())};
+  document.getElementById("clr").onclick=function(){if(confirm("Clear all of your votes in this browser?")){Site.you.clear();apply();profile()}};
+  document.getElementById("imp").onchange=function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){var res=Site.you.importCsv(r.result,ga);
+    document.getElementById("impmsg").textContent="Imported "+res.added+" votes"+(res.skipped?" ("+res.skipped+" rows skipped: other General Assemblies or unreadable)":"")+".";onbar();apply();profile()};r.readAsText(f)};
+  apply();if(Site.you.on())profile();
+})();
+</script>
+</body>
+</html>

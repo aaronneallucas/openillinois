@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Open Illinois</title>
+<link rel="stylesheet" href="site.css">
+<style>body{max-width:1200px}.home2{display:grid;grid-template-columns:1fr 1fr;gap:20px}@media(max-width:800px){.home2{grid-template-columns:1fr}}.home2 .row.vr{flex-direction:column;align-items:stretch}.home2 .row.vr .vr-b{flex:none;justify-content:flex-start}</style>
+</head>
+<body>
+<div id="nav"></div>
+<h1>Open Illinois</h1>
+<p class="sub" id="sub">Votes, members and bills of the Illinois General Assembly.</p>
+<div class="cards" id="cards"></div>
+<div class="home2">
+  <div><h2>Latest House vote</h2><div id="lh"><p class="small">Loading…</p></div><p class="small"><a id="ah" href="votes.html?chamber=house">See all House votes &rarr;</a></p></div>
+  <div><h2>Latest Senate vote</h2><div id="ls"><p class="small">Loading…</p></div><p class="small"><a id="as" href="votes.html?chamber=senate">See all Senate votes &rarr;</a></p></div>
+</div>
+<div class="panel"><h2>Recent bill activity</h2><ul class="blist" id="recent"></ul><p class="small"><a id="ab" href="bills.html">See all bills &rarr;</a></p></div>
+<script src="site.js"></script>
+<script>
+(async function(){
+  Site.nav("home");
+  var g=await Site.pickGA(),ga=g.ga,esc=Site.esc;
+  document.getElementById("sub").textContent="Votes, members and bills of the "+Site.gaName(ga)+" ("+g.years+").";
+  ["h","s"].forEach(function(c){document.getElementById("a"+c).href="votes.html?chamber="+(c==="h"?"house":"senate")+"&ga="+ga});
+  document.getElementById("ab").href="bills.html?ga="+ga;
+  var st={};try{st=await Site.json("data/ga/"+ga+"/stats.json")}catch(e){}
+  var t=st.totals||{},ty=t.types||{};
+  function card(k,v,d){return'<div class="card"><div class="k">'+k+'</div><div class="v">'+(v==null?"—":Number(v).toLocaleString())+'</div><div class="d">'+(d||"")+'</div></div>'}
+  document.getElementById("cards").innerHTML=card("House bills",ty.HB,"filed")+card("Senate bills",ty.SB,"filed")+
+    card("House roll calls",t.votes&&t.votes.house,"floor votes")+card("Senate roll calls",t.votes&&t.votes.senate,"floor votes")+card("Public Acts",t.laws,"bills that became law");
+  for(const ch of ["house","senate"]){
+    var el=document.getElementById(ch==="house"?"lh":"ls");
+    try{var idx=await Site.json("data/ga/"+ga+"/"+ch+"/index.json");el.innerHTML=idx.length?Site.voteRow(ga,idx[0]):'<p class="small">No floor votes collected yet.</p>'}
+    catch(e){el.innerHTML='<p class="small">No floor votes collected yet.</p>'}
+  }
+  try{
+    var rec=await Site.json("data/ga/"+ga+"/billlist/_recent.json");
+    document.getElementById("recent").innerHTML=rec.slice(0,12).map(function(r){
+      return'<li><a class="bn" href="'+Site.billHref(ga,r[0]+r[1])+'">'+esc(r[0]+" "+r[1])+'</a> '+Site.statusPill(r[8])+' '+esc(Site.clip(r[2],120))+
+        '<div class="small" style="margin:2px 0 0">'+Site.fmtDate(r[6])+" — "+esc(r[7])+'</div></li>'}).join("");
+  }catch(e){document.getElementById("recent").innerHTML='<li class="small">No bills collected yet.</li>'}
+})();
+</script>
+</body>
+</html>

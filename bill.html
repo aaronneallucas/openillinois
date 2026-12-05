@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bill</title>
+<link rel="stylesheet" href="site.css">
+<style>body{max-width:1200px}.sumtext p{max-width:860px}</style>
+</head>
+<body>
+<div id="nav"></div>
+<p class="small" style="margin-bottom:0"><a id="back" href="bills.html">&larr; All bills</a></p>
+<h1 id="h">Bill</h1>
+<p id="ttl" style="font-size:17px;margin:4px 0 6px;max-width:900px"></p>
+<p class="small" id="links"></p>
+<div class="panel sumtext" id="sum" style="display:none"><h2>Synopsis</h2><div id="ab"></div></div>
+<div class="two">
+  <div class="panel"><h2>Sponsors</h2><div id="sp"></div></div>
+  <div class="panel"><h2>Floor votes</h2><div id="votes"></div></div>
+</div>
+<div class="panel"><h2>Actions</h2><ul class="acts" id="acts"></ul></div>
+<script src="site.js"></script>
+<script>
+(async function(){
+  Site.nav("bills");
+  var g=await Site.pickGA(),ga=g.ga,esc=Site.esc,key=(Site.qs().get("b")||"").toUpperCase().replace(/\s+/g,""),b=await Site.bill(ga,key);
+  document.getElementById("back").href="bills.html?ga="+ga;
+  if(!b){document.getElementById("h").textContent=Site.billLabel(key)+" not found";document.getElementById("ttl").textContent="This bill has not been collected yet for the "+Site.gaName(ga)+".";return}
+  var p=Site.billParts(key),st="introduced";
+  try{var lst=await Site.json("data/ga/"+ga+"/billlist/"+p.ty+".json");var r=lst.filter(function(x){return x[0]===p.n})[0];if(r)st=r[7]}catch(e){}
+  document.title=Site.billLabel(key)+" — "+Site.NAME;
+  document.getElementById("h").innerHTML=esc(Site.billLabel(key))+" "+Site.statusPill(st)+(b.pa?' <span class="law">Public Act '+esc(b.pa)+"</span>":"");
+  document.getElementById("ttl").textContent=b.t||"";
+  document.getElementById("links").innerHTML=[Site.gaName(ga),(Site.TYPES[p.ty]||p.ty).replace(/s(\s|$)/,"$1"),b.fa?"Filed "+Site.fmtDate(b.fa):"",
+    b.src?'<a href="'+esc(b.src)+'" target="_blank" rel="noopener">Bill status and full text on ilga.gov</a>':"",
+    b.os&&/^https:/.test(b.os)?'<a href="'+esc(b.os)+'" target="_blank" rel="noopener">Open States</a>':""].filter(Boolean).join(" · ");
+  if(b.ab){document.getElementById("sum").style.display="";document.getElementById("ab").innerHTML=b.ab.split(/\n\s*\n|\n/).map(function(x){return"<p>"+esc(x)+"</p>"}).join("")}
+  var D=await Site.directory(ga),all={};try{all=(await Site.json("data/members.json")).members||{}}catch(e){}
+  var sp=b.sp||[];
+  document.getElementById("sp").innerHTML=sp.length?'<ul class="blist">'+sp.map(function(s){var m=D.byId[s[0]]||all[s[0]];
+    var name=m?Site.who({ch:m.ch,n:m.n}):s[1];
+    return"<li>"+(s[0]&&m?'<a href="'+Site.memberHref(s[0],ga)+'">'+esc(name)+"</a> "+Site.badge(m.p):esc(name))+' <span class="bd">'+(s[2]?"Chief sponsor":esc(s[3]&&s[3]!=="cosponsor"?s[3]:"Cosponsor"))+(m&&m.d?" · District "+esc(m.d):"")+"</span></li>"}).join("")+"</ul>":'<p class="small">No sponsors listed.</p>';
+  var vs=[];
+  for(const id of b.v||[]){try{var v=await Site.json("data/ga/"+ga+"/votes/"+id+".json");
+    var c={yes:0,no:0};Object.keys(v.v).forEach(function(k){if(v.v[k]==="Y")c.yes++;if(v.v[k]==="N")c.no++});(v.x||[]).forEach(function(x){if(x[1]==="Y")c.yes++;if(x[1]==="N")c.no++});
+    vs.push({id:id,ch:v.ch,date:v.date,m:v.m,r:v.r,yes:c.yes,no:c.no})}catch(e){}}
+  vs.sort(function(a,b){return String(a.date).localeCompare(String(b.date))});
+  document.getElementById("votes").innerHTML=vs.length?'<ul class="blist">'+vs.map(function(v){var rp=Site.resultPill(v.r);
+    return'<li><a href="'+Site.voteHref(ga,v.id)+'"><b>'+Site.chamberName(v.ch)+"</b> — "+esc(v.m||"Vote")+"</a> "+(rp?'<span class="'+(rp.c==="y"?"cy":"cn")+'"><b>'+rp.text+"</b></span>":"")+
+      '<div class="small" style="margin:2px 0 0">'+Site.fmtDate(v.date)+' · <span class="cy">Yes '+v.yes+'</span> · <span class="cn">No '+v.no+"</span></div></li>"}).join("")+"</ul>":'<p class="small">No floor roll calls on this bill.</p>';
+  var CH={H:"House",S:"Senate",G:"Gov."};
+  document.getElementById("acts").innerHTML=(b.ac||[]).slice().reverse().map(function(a){
+    return'<li class="'+(/Public Act/i.test(a[2])?"pa":"")+'"><span class="ad">'+Site.fmtDate(a[0])+'</span><span class="ac" title="'+(CH[a[1]]||"")+'">'+esc(a[1]||"")+"</span><span>"+esc(a[2])+"</span></li>"}).join("")||'<li class="small">No actions recorded.</li>';
+})();
+</script>
+</body>
+</html>

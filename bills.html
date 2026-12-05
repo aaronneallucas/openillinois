@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bills</title>
+<link rel="stylesheet" href="site.css">
+<style>body{max-width:1200px}.blist li{padding:9px 0}.bm2{color:var(--muted);font-size:13px;margin-top:2px}.ctl{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}</style>
+</head>
+<body>
+<div id="nav"></div>
+<h1>Bills and resolutions</h1>
+<p class="sub" id="sub"></p>
+<div class="chips" id="types"></div>
+<input id="q" type="search" placeholder="Search by number, title or sponsor (searches every type)">
+<div class="chips" id="stf"></div>
+<div class="ctl"><label class="small" style="margin:0">Sort <select id="sort"><option value="la">Latest action</option><option value="fa">Date filed</option><option value="n">Number</option></select></label><span class="small" id="cnt" style="margin:0"></span></div>
+<div id="pg1"></div>
+<ul class="blist" id="list"></ul>
+<div id="pg2"></div>
+<p class="small"><button id="dcsv" type="button">Download this list (CSV)</button></p>
+<script src="site.js"></script>
+<script>
+(async function(){
+  Site.nav("bills");
+  var g=await Site.pickGA(),ga=g.ga,esc=Site.esc,qs=Site.qs(),ty=(qs.get("type")||"_recent").toUpperCase(),stf="all",cache={},cur=[];
+  if(ty==="_RECENT")ty="_recent";
+  var types={};try{types=await Site.json("data/ga/"+ga+"/billlist/_types.json")}catch(e){}
+  var total=Object.keys(types).reduce(function(a,k){return a+types[k]},0);
+  document.getElementById("sub").textContent=Site.gaName(ga)+" ("+g.years+") · "+total.toLocaleString()+" bills and resolutions collected.";
+  function chips(){document.getElementById("types").innerHTML='<button type="button" data-t="_recent"'+(ty==="_recent"?' class="on"':"")+'>Recent activity</button>'+
+    Object.keys(types).map(function(t){return'<button type="button" data-t="'+t+'" title="'+esc(Site.TYPES[t]||t)+'"'+(ty===t?' class="on"':"")+">"+t+" <span class=\"small\" style=\"margin:0\">"+types[t].toLocaleString()+"</span></button>"}).join("");
+    document.querySelectorAll("#types button").forEach(function(b){b.onclick=function(){ty=b.dataset.t;history.replaceState(null,"","bills.html?ga="+ga+(ty==="_recent"?"":"&type="+ty));chips();apply()}})}
+  chips();
+  var ST=[["all","All"],["law","Became law"],["passed","Passed both chambers"],["passed1","Passed one chamber"],["vetoed","Vetoed"],["adopted","Adopted"],["introduced","Introduced only"]];
+  document.getElementById("stf").innerHTML=ST.map(function(s){return'<button type="button" data-s="'+s[0]+'">'+s[1]+"</button>"}).join("");
+  document.querySelectorAll("#stf button").forEach(function(b){b.onclick=function(){stf=b.dataset.s;apply()}});
+  async function rows(t){
+    if(!cache[t])cache[t]=Site.json("data/ga/"+ga+"/billlist/"+t+".json").then(function(r){return t==="_recent"?r:r.map(function(x){return[t].concat(x)})}).catch(function(){return[]});
+    return cache[t]}
+  var draw=Site.paged(document.getElementById("list"),[document.getElementById("pg1"),document.getElementById("pg2")],50);
+  /* row: [type, number, title, sponsor name, sponsor id, filed, latest action date, latest action, status, public act, votes] */
+  function render(r){return'<li><a class="bn" href="'+Site.billHref(ga,r[0]+r[1])+'">'+esc(r[0]+" "+r[1])+"</a> "+Site.statusPill(r[8])+(r[9]?' <span class="law">P.A. '+esc(r[9])+"</span>":"")+" "+esc(r[2])+
+    '<div class="bm2">'+(r[3]?"Sponsor: "+(r[4]?'<a href="'+Site.memberHref(r[4],ga)+'">'+esc(r[3])+"</a>":esc(r[3]))+" · ":"")+"Filed "+Site.fmtDate(r[5])+(r[6]?" · "+Site.fmtDate(r[6])+": "+esc(r[7]):"")+(r[10]?" · "+r[10]+" floor vote"+(r[10]>1?"s":""):"")+"</div></li>"}
+  async function apply(){
+    var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean),data;
+    if(terms.length&&ty==="_recent"){var parts=await Promise.all(Object.keys(types).map(rows));data=[].concat.apply([],parts)}else data=await rows(ty);
+    document.querySelectorAll("#stf button").forEach(function(b){b.classList.toggle("on",b.dataset.s===stf)});
+    cur=data.filter(function(r){if(stf!=="all"&&r[8]!==stf)return false;
+      var hay=(r[0]+r[1]+" "+r[0]+" "+r[1]+" "+r[2]+" "+r[3]).toLowerCase();return terms.every(function(t){return hay.indexOf(t)>-1})});
+    var s=document.getElementById("sort").value;
+    cur.sort(function(a,b){return s==="n"?(a[0]<b[0]?-1:a[0]>b[0]?1:a[1]-b[1]):s==="fa"?String(b[5]).localeCompare(String(a[5])):String(b[6]).localeCompare(String(a[6]))});
+    document.getElementById("cnt").textContent=cur.length.toLocaleString()+" shown"+(ty==="_recent"&&!terms.length?" (most recent activity)":"");
+    draw(cur,render);
+  }
+  var tm;document.getElementById("q").oninput=function(){clearTimeout(tm);tm=setTimeout(apply,200)};
+  document.getElementById("sort").onchange=apply;
+  document.getElementById("dcsv").onclick=function(){Site.saveFile("illinois-bills-"+ga+".csv",Site.csv(["Bill","Title","Chief sponsor","Filed","Latest action date","Latest action","Status","Public Act"],
+    cur.map(function(r){return[r[0]+" "+r[1],r[2],r[3],r[5],r[6],r[7],(Site.STATUS[r[8]]||[r[8]])[0],r[9]]})))};
+  apply();
+})();
+</script>
+</body>
+</html>

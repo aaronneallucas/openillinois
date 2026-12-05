@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vote</title>
+<link rel="stylesheet" href="site.css">
+<style>
+body{max-width:1500px}
+.nav2{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin:10px 0}
+h1 .pill{font-size:15px;vertical-align:middle;margin-left:8px}
+.wrap{overflow-x:auto;padding:4px 4px 10px}
+.searchrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:18px 0 4px}
+#q{flex:1 1 280px;max-width:420px;width:auto}
+.filters{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px;align-items:center}
+.cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;align-items:start}
+@media (max-width:700px){.cols{grid-template-columns:1fr}}
+.list{overflow-y:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+.list.big{max-height:380px}.list.p{max-height:110px}.list.nv{max-height:230px}
+.list div{display:flex;gap:8px;align-items:center;padding:4px 10px;border-bottom:1px solid var(--line);font-size:14px}
+.list div:last-child{border-bottom:0}
+.list a{text-decoration:none}.list a:hover{text-decoration:underline}
+.list small{color:var(--muted);margin-left:auto;white-space:nowrap}
+.stack .list+h2{margin-top:12px}
+</style>
+</head>
+<body>
+<div id="nav"></div>
+<h1><span id="ht">Vote</span><span class="pill" id="tr" style="display:none"></span></h1>
+<p id="ctx" style="font-size:17px;margin:4px 0 6px;max-width:900px"></p>
+<p class="small" id="vmeta"></p>
+<div class="nav2"><a id="back" href="votes.html">&larr; All votes</a><a id="newer" style="display:none">&larr; Newer vote</a><a id="older" style="display:none">Older vote &rarr;</a></div>
+<div id="yb" class="yb" style="display:none"></div>
+<div class="vtop">
+  <div class="vleft"><div id="ptab"></div><div id="tally"></div><div class="small" id="other"></div><div class="lg2" id="legend"></div></div>
+  <div class="vright"><div class="maphead" id="maph"></div><div class="wrap"><div id="map"></div></div></div>
+</div>
+<p class="small"><button id="dcsv" type="button">Download member votes (CSV)</button></p>
+<div class="searchrow"><input id="q" type="search" placeholder="Search members by name or district" aria-label="Search members"><span class="small" id="qn" style="margin:0"></span></div>
+<div class="filters" id="filters"></div>
+<div class="cols">
+  <div><h2 class="cy" id="hy"></h2><div class="list big" id="ly"></div></div>
+  <div><h2 class="cn" id="hn"></h2><div class="list big" id="ln"></div></div>
+  <div class="stack"><h2 class="cg" id="hp"></h2><div class="list p" id="lp"></div><h2 class="cg" id="hv"></h2><div class="list nv" id="lv"></div></div>
+</div>
+<div id="tip" role="tooltip"></div>
+<script src="site.js"></script>
+<script>
+var esc=Site.esc,HEX=Site.HEX,GA,V,DIR,SEATS={house:118,senate:59},seat={},pf="ALL";
+var CODE={Y:"Yes",N:"No",P:"Present",NV:"Not voting",E:"Excused",A:"Absent"};
+function k(code){return code==="Y"||code==="N"||code==="P"?code:code?"NV":"VAC"}
+function color(x){
+  if(!x)return"#ecece6";
+  var kk=k(x.code);
+  if(kk==="Y"||kk==="N")return HEX[(x.p||"I").toLowerCase()+kk]||HEX.P;
+  return kk==="P"?HEX.P:HEX.VAC;}
+function light(x){var c=color(x);return c===HEX.VAC||c==="#ecece6"||c===HEX.dN||c===HEX.rN||c===HEX.iN}
+(async function(){
+  Site.nav("votes");
+  var g=await Site.pickGA();GA=g.ga;
+  var id=Site.qs().get("id");
+  try{V=await Site.json("data/ga/"+GA+"/votes/"+encodeURIComponent(id)+".json")}catch(e){document.getElementById("ht").textContent="Vote not found";return}
+  DIR=await Site.directory(GA);
+  var ch=V.ch,R=Site.resultPill(V.r);
+  document.title=Site.billLabel(V.b)+" — "+Site.chamberName(ch)+" vote";
+  document.getElementById("ht").textContent=Site.chamberName(ch)+" vote — "+Site.billLabel(V.b);
+  if(R){var tr=document.getElementById("tr");tr.textContent=R.text;tr.className="pill "+R.c;tr.style.display=""}
+  document.getElementById("ctx").innerHTML='<a href="'+Site.billHref(GA,V.b)+'"><b>'+esc(Site.billLabel(V.b))+'</b></a> — '+esc(V.bt||"");
+  document.getElementById("vmeta").innerHTML=esc(V.m||"")+" · "+Site.fmtDate(V.date)+" · "+Site.gaName(GA)+
+    (V.src?' · <a href="'+esc(V.src)+'" target="_blank" rel="noopener">Official roll call (ilga.gov)</a>':"");
+  document.getElementById("back").href="votes.html?chamber="+ch+"&ga="+GA;
+  try{
+    var idx=await Site.json("data/ga/"+GA+"/"+ch+"/index.json"),i=idx.findIndex(function(x){return x.id===V.id});
+    if(i>0){var a=document.getElementById("newer");a.href=Site.voteHref(GA,idx[i-1].id);a.style.display=""}
+    if(i>-1&&i<idx.length-1){var b=document.getElementById("older");b.href=Site.voteHref(GA,idx[i+1].id);b.style.display=""}
+  }catch(e){}
+  // who sat in each district on this vote
+  Object.keys(V.v).forEach(function(pid){
+    var m=DIR.entry(pid,V.ch)||{n:pid,p:"",d:""},d=(V.dist&&V.dist[pid])||m.d;
+    var x={id:pid,n:m.n,l:m.l||m.n,p:m.p,d:d,code:V.v[pid]};
+    m={d:d};
+    if(m.d&&(!seat[m.d]||k(seat[m.d].code)==="NV"))seat[m.d]=x;else(seat["x"+pid]=x);
+  });
+  (V.x||[]).forEach(function(r,i){seat["u"+i]={id:"",n:r[0],l:r[0],p:"",d:"",code:r[1],unmatched:true}});
+  build(ch);youBar(ch);
+  document.getElementById("dcsv").onclick=function(){
+    var rows=Object.keys(seat).map(function(s){var x=seat[s];return[x.n,x.p,x.d,CODE[x.code]||x.code]});
+    Site.saveFile("illinois-"+ch+"-"+V.b+"-"+(V.date||"").slice(0,10)+".csv",Site.csv(["Member","Party","District","Vote"],rows));};
+})();
+
+function build(ch){
+  var n=SEATS[ch],cols=ch==="house"?20:10,m=document.getElementById("map");
+  document.getElementById("maph").textContent=(ch==="house"?"House districts 1–118":"Senate districts 1–59")+" · each box is one district";
+  m.className="dmap"+(ch==="senate"?" sen":"");
+  m.style.gridTemplateColumns="repeat("+cols+",auto)";
+  var h="";
+  for(var d=1;d<=n;d++){var x=seat[String(d)];
+    h+='<div class="d'+(light(x)?" lt":"")+'" tabindex="0" data-d="'+d+'" style="background:'+color(x)+(x?"":";box-shadow:inset 0 0 0 1px #c9c9c0")+'" aria-label="District '+d+'">'+d+"</div>"}
+  m.innerHTML=h;
+  var c={dY:0,dN:0,rY:0,rN:0,iY:0,iN:0,dP:0,rP:0,iP:0,dNV:0,rNV:0,iNV:0,yes:0,no:0},vac=0;
+  for(d=1;d<=n;d++)if(!seat[String(d)])vac++;
+  Object.keys(seat).forEach(function(s){var x=seat[s],kk=k(x.code),p=(x.p||"i").toLowerCase();
+    if(kk==="Y")c.yes++;if(kk==="N")c.no++;
+    if(x.unmatched)return;   /* counted in the Yes/No bar, left out of the party table */
+    c[p+kk]=(c[p+kk]||0)+1});
+  document.getElementById("ptab").innerHTML=Site.partyTable(c,R0());
+  document.getElementById("tally").innerHTML=Site.tallyHTML(c,true);
+  document.getElementById("other").textContent=(vac?"No member recorded: "+vac+" district"+(vac>1?"s":"")+" (vacant or missing from the record)":"")+
+    ((V.x||[]).length?(vac?" · ":"")+(V.x.length)+" voter"+(V.x.length>1?"s":"")+" could not be matched to a district":"");
+  var L=[["D","dY","dN"],["R","rY","rN"]];if(c.iY+c.iN)L.push(["I","iY","iN"]);
+  document.getElementById("legend").innerHTML=L.map(function(p){return'<div><b class="ltr" style="background:'+HEX[p[1]]+'">'+p[0]+'</b><i class="sw" style="background:'+HEX[p[1]]+'"></i>Yes<i class="sw" style="background:'+HEX[p[2]]+';margin-left:8px"></i>No</div>'}).join("")+
+    '<div><i class="sw" style="background:'+HEX.P+'"></i>Present<i class="sw" style="background:'+HEX.VAC+';margin-left:8px"></i>Not voting / excused<i class="sw" style="background:#ecece6;margin-left:8px"></i>No one recorded</div>';
+  var f=document.getElementById("filters");
+  f.innerHTML="<span>Show members:</span>"+[["ALL","All"],["D","Democratic"],["R","Republican"]].map(function(p){return'<button type="button" data-p="'+p[0]+'">'+p[1]+"</button>"}).join("");
+  f.querySelectorAll("button").forEach(function(b){b.onclick=function(){pf=b.dataset.p;lists()}});
+  document.getElementById("q").oninput=lists;
+  m.querySelectorAll(".d").forEach(function(el){
+    el.addEventListener("mouseenter",function(e){tip(el,e)});el.addEventListener("mousemove",function(e){move(e)});
+    el.addEventListener("mouseleave",function(){document.getElementById("tip").style.display="none"});
+    el.addEventListener("focus",function(){var r=el.getBoundingClientRect();tip(el,{clientX:r.right,clientY:r.bottom})});
+    el.addEventListener("blur",function(){document.getElementById("tip").style.display="none"});
+    el.addEventListener("click",function(){var x=seat[el.dataset.d];if(x&&x.id)location.href=Site.memberHref(x.id,GA,V.ch)});
+    el.addEventListener("keydown",function(e){if(e.key==="Enter")el.click()});
+  });
+  lists();
+}
+function R0(){var r=Site.resultPill(V.r);return r&&r.known?r.c==="y":null}
+function tip(el,e){
+  var x=seat[el.dataset.d],t=document.getElementById("tip");
+  var cls=x&&x.code==="Y"?"vy":x&&x.code==="N"?"vn":"";
+  t.innerHTML='<div class="nm">'+(x?esc(Site.who({ch:V.ch,n:x.n})):"No member recorded")+'</div>'+
+    '<div class="pr"><span class="k">District</span><span>'+el.dataset.d+"</span></div>"+
+    (x?'<div class="pr"><span class="k">Party</span><span>'+(Site.PARTY[x.p]||"—")+'</span></div><div class="pr"><span class="k">Vote</span><span class="'+cls+'">'+(CODE[x.code]||x.code)+"</span></div>":"");
+  t.style.display="block";move(e);}
+function move(e){var t=document.getElementById("tip"),x=e.clientX+14,y=e.clientY+14;
+  if(x+t.offsetWidth>innerWidth-8)x=e.clientX-t.offsetWidth-14;if(y+t.offsetHeight>innerHeight-8)y=e.clientY-t.offsetHeight-14;
+  t.style.left=x+"px";t.style.top=y+"px";}
+function lists(){
+  document.querySelectorAll("#filters button").forEach(function(b){b.classList.toggle("on",b.dataset.p===pf)});
+  var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean),G={Y:[],N:[],P:[],NV:[]};
+  Object.keys(seat).forEach(function(s){var x=seat[s],kk=k(x.code);if(!G[kk])return;
+    if(pf!=="ALL"&&x.p!==pf)return;
+    var hay=(x.n+" district "+x.d+" "+x.d).toLowerCase();
+    for(var i=0;i<terms.length;i++)if(hay.indexOf(terms[i])<0)return;
+    G[kk].push(x)});
+  Object.keys(G).forEach(function(kk){G[kk].sort(function(a,b){return String(a.l).localeCompare(String(b.l),undefined,{sensitivity:"base"})})});
+  function fill(el,arr){el.innerHTML=arr.length?arr.map(function(x){
+    return'<div><i class="sw" style="background:'+color(x)+'"></i>'+(x.id?'<a href="'+Site.memberHref(x.id,GA,V.ch)+'">'+esc(x.n)+"</a>":esc(x.n))+
+      "<small>"+(x.unmatched?"not matched":(x.p||"?")+" · District "+esc(x.d))+(x.code==="E"?" · excused":x.code==="A"?" · absent":"")+"</small></div>"}).join(""):"<div><small>None</small></div>"}
+  fill(document.getElementById("ly"),G.Y);fill(document.getElementById("ln"),G.N);fill(document.getElementById("lp"),G.P);fill(document.getElementById("lv"),G.NV);
+  document.getElementById("hy").textContent="Voted YES ("+G.Y.length+")";document.getElementById("hn").textContent="Voted NO ("+G.N.length+")";
+  document.getElementById("hp").textContent="Present ("+G.P.length+")";document.getElementById("hv").textContent="Not voting ("+G.NV.length+")";
+  var all=[].concat(G.Y,G.N,G.P,G.NV),ring=terms.length&&all.length===1?all[0].d:null;
+  document.querySelectorAll("#map .d").forEach(function(d){d.classList.toggle("hit",d.dataset.d===ring)});
+  document.getElementById("qn").textContent=terms.length?(all.length===1?"1 match (circled in gold on the map)":all.length+" matches"):"";
+}
+function youBar(ch){
+  if(!Site.you.on())return;
+  var a=null;Site.assemblies().then(function(as){if(GA!==as.latest)return;
+    var yb=document.getElementById("yb");yb.style.display="";
+    function draw(){var cur=Site.you.get(GA,ch,V.id);
+      yb.innerHTML="<b>Rep. You:</b> how would you have voted?"+'<button class="yv y'+(cur>0?" on":"")+'" data-v="1">Yes</button><button class="yv n'+(cur<0?" on":"")+'" data-v="-1">No</button>'+
+        (cur?'<button class="yv" data-v="0">Clear</button>':"")+' <a href="you.html?chamber='+ch+'" class="small">Your profile &rarr;</a>';
+      yb.querySelectorAll("button").forEach(function(b){b.onclick=function(){Site.you.set(GA,ch,V.id,+b.dataset.v);draw()}})}
+    draw()});
+}
+</script>
+</body>
+</html>

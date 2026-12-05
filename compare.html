@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Compare</title>
+<link rel="stylesheet" href="site.css">
+<style>body{max-width:1200px}.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}</style>
+</head>
+<body>
+<div id="nav"></div>
+<h1>Compare</h1>
+<p class="sub">Running totals from the start of each General Assembly. Hover a chart to read the count on any day. Earlier General Assemblies appear here as they are added to the data.</p>
+<div class="two">
+  <div class="panel"><h2>Floor roll calls</h2><div class="chart" id="c1"></div><div class="lg" id="l1"></div></div>
+  <div class="panel"><h2>Bills and resolutions filed</h2><div class="chart" id="c2"></div><div class="lg" id="l2"></div></div>
+  <div class="panel"><h2>Public Acts (bills that became law)</h2><div class="chart" id="c3"></div><div class="lg" id="l3"></div></div>
+  <div class="panel"><h2>Totals</h2><div class="tblwrap"><table class="tbl"><thead><tr><th>General Assembly</th><th class="num">House roll calls</th><th class="num">Senate roll calls</th><th class="num">Bills filed</th><th class="num">Public Acts</th></tr></thead><tbody id="tt"></tbody></table></div></div>
+</div>
+<script src="site.js"></script>
+<script>
+(async function(){
+  Site.nav("compare");
+  var a=await Site.assemblies(),S1=[],S2=[],S3=[],rows="",i=0;
+  for(const g of a.assemblies){
+    var st;try{st=await Site.json("data/ga/"+g.ga+"/stats.json")}catch(e){continue}
+    var start=Site.gaStart(g),live=g.ga===a.latest,base=Site.COLORS[i%Site.COLORS.length],alt=i===0?"#2f6fb5":Site.COLORS[(i+3)%Site.COLORS.length];
+    var lbl=Site.ordinal(g.ga)+" GA ";
+    [["house",base,false],["senate",alt,true]].forEach(function(x){
+      S1.push({label:lbl+Site.chamberName(x[0]),color:x[1],dash:x[2],bold:live,live:live,c:Site.cumulativeCounts((st.votes||{})[x[0]],start)});
+      S2.push({label:lbl+Site.chamberName(x[0]),color:x[1],dash:x[2],bold:live,live:live,c:Site.cumulativeCounts((st.introduced||{})[x[0]],start)});
+    });
+    S3.push({label:Site.ordinal(g.ga)+" General Assembly",color:base,bold:live,live:live,c:Site.cumulativeCounts(st.laws,start)});
+    var t=st.totals||{};
+    rows+="<tr><td>"+Site.gaName(g.ga)+" ("+g.years+")"+(g.done?"":' <span class="small">collecting</span>')+'</td><td class="num">'+((t.votes||{}).house||0).toLocaleString()+'</td><td class="num">'+((t.votes||{}).senate||0).toLocaleString()+
+      '</td><td class="num">'+(t.bills||0).toLocaleString()+'</td><td class="num">'+(t.laws||0).toLocaleString()+"</td></tr>";
+    i++;
+  }
+  function lg(id,S){document.getElementById(id).innerHTML=S.map(function(s){return'<span><i style="background:'+s.color+'"></i>'+Site.esc(s.label)+(s.dash?" (dashed)":"")+": <b>"+s.c.total.toLocaleString()+"</b></span>"}).join("")}
+  Site.lineChart(document.getElementById("c1"),S1,{label:"Roll calls"});lg("l1",S1);
+  Site.lineChart(document.getElementById("c2"),S2,{label:"Bills filed"});lg("l2",S2);
+  Site.lineChart(document.getElementById("c3"),S3,{label:"Public Acts"});lg("l3",S3);
+  document.getElementById("tt").innerHTML=rows||'<tr><td colspan="5" class="small">No data yet.</td></tr>';
+})();
+</script>
+</body>
+</html>
