@@ -11,6 +11,12 @@ on:
       gas:
         description: "General Assemblies to update, comma separated (blank = the latest)"
         default: ""
+      syn_budget:
+        description: "Max bill status files read from ilga.gov for synopses (0 skips)"
+        default: "3000"
+      max_minutes:
+        description: "Stop starting new requests after this many minutes (up to 330 for one long catch-up run)"
+        default: "50"
       full_refresh:
         description: "Re-read every bill from the start (spread over several runs)"
         type: boolean
@@ -26,7 +32,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 345
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,7 +46,8 @@ jobs:
           REQ_BUDGET: ${{ inputs.req_budget || '100' }}
           GAS: ${{ inputs.gas }}
           FULL_REFRESH: ${{ inputs.full_refresh && '1' || '' }}
-          RUN_LIMIT_MIN: "50"
+          SYN_BUDGET: ${{ inputs.syn_budget || '3000' }}
+          RUN_LIMIT_MIN: ${{ inputs.max_minutes || '50' }}
         run: python update.py
       - name: Commit changes
         if: always()

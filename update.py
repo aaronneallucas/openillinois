@@ -22,6 +22,7 @@ Environment
   FULL_REFRESH        "1" re-reads every bill from the start (uses many requests; spread over several runs)
   RUN_LIMIT_MIN       stop starting new requests after this many minutes (default 50)
   PEOPLE_DIR          optional local copy of openstates/people/data/il (instead of downloading from GitHub)
+  SYN_BUDGET          max bill status files read from ilga.gov for synopses this run (default 3000; 0 skips)
   OS_MOCK_DIR         testing only: read API responses from JSON files in this folder instead of the web
 """
 import csv, io, json, os, re, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
@@ -469,7 +470,8 @@ def process_bill(ga, b, members, match, chunks, votes_written):
         "id": short_id(b.get("id")), "t": b.get("title") or "", "ab": ab, "cl": (b.get("classification") or [""])[0],
         "ch": ch, "sp": sp, "fa": (b.get("first_action_date") or "")[:10], "la": (b.get("latest_action_date") or "")[:10],
         "lt": DOTS.sub(" ", b.get("latest_action_description") or "").strip(), "ac": acts, "v": vids, "pa": pa, "src": src or old.get("src", ""),
-        "subj": b.get("subject") or [], "os": b.get("openstates_url") or "", "u": b.get("updated_at") or ""}
+        "subj": b.get("subject") or [], "os": b.get("openstates_url") or "", "u": b.get("updated_at") or "",
+        "sy": old.get("sy"), "syd": old.get("syd")}
 
 
 def remember_person(members, per, fallback_name=""):
@@ -576,6 +578,94 @@ def collect(ga, members, status):
     st["last_run_bills"] = n_bills
     st["last_run_votes"] = len(votes_written)
     log("GA %d: %d bills read, %d floor votes saved, cursor %s" % (ga, n_bills, len(votes_written), st.get("cursor")))
+
+
+# ---------------------------------------------------------------- synopses from ilga.gov
+# Each bill's status file on the General Assembly's FTP site has the Legislative Reference Bureau synopsis as
+# introduced and a synopsis of every amendment ("House Floor Amendment No. 1", "Conference Committee Report No. 1").
+# Fiscal and other notes in the same file are skipped.
+ILGA_XML = ["https://www.ilga.gov/ftp/legislation/{ga}/BillStatus/XML/{ga}00{ty}{n:04d}.xml",
+            "https://my.ilga.gov/ftp/legislation/{ga}/BillStatus/XML/{ga}00{ty}{n:04d}.xml"]   # same files; second is a fallback
+SYN_BUDGET = int(os.environ.get("SYN_BUDGET") or 3000)
+SYN_PAUSE = float(os.environ.get("SYN_PAUSE") or 0.25)
+TAG_RE = re.compile(r"<(synopsistitle|SynopsisText)>(.*?)</\1>", re.S | re.I)
+
+
+def parse_synopsis(xml):
+    m = re.search(r"<synopsis>(.*)</synopsis>", xml, re.S | re.I)
+    body = m.group(1) if m else xml
+    out, title = [], None
+    for tag, val in TAG_RE.findall(body):
+        val = re.sub(r"<[^>]+>", " ", val)
+        val = val.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&apos;", "'")
+        if tag.lower() == "synopsistitle":
+            title = re.sub(r"\s+", " ", val).strip()
+            continue
+        text = "\n".join(re.sub(r"[ \t]+", " ", p).strip() for p in re.split(r"\n\s*\n", val.strip()))
+        text = re.sub(r"\n{2,}", "\n", text).strip()
+        t = title or ""
+        if re.search(r"\bNote\b", t):
+            continue                     # fiscal, judicial, home rule ... notes
+        if text and not any(x[0] == t for x in out):
+            out.append([t, text])
+    return out
+
+
+def fetch_synopses(ga, status):
+    """Read synopses for bills that have none yet or have had new actions since they were read."""
+    st = status.setdefault("ga", {}).setdefault(str(ga), {})
+    base = os.path.join(OUT, "ga", str(ga), "bills")
+    if not os.path.isdir(base) or SYN_BUDGET <= 0:
+        return
+    todo = []
+    for f in sorted(os.listdir(base)):
+        mm = re.match(r"^([A-Z]+)-\d+\.json$", f)
+        if not mm:
+            continue
+        for n, rec in (load(os.path.join(base, f), {}) or {}).items():
+            if rec.get("syd") and rec.get("la", "") <= rec["syd"]:
+                continue
+            # bills with floor votes first, then the most recent activity
+            todo.append((0 if rec.get("v") else 1, "" if rec.get("syd") else "0", rec.get("la", ""), mm.group(1), int(n)))
+    todo.sort(key=lambda t: (t[0], -int(t[2].replace("-", "") or 0)))
+    chunks, done, fails, today = {}, 0, 0, datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    for _, _, _, ty, n in todo:
+        if done >= SYN_BUDGET or time.time() - T0 > RUN_LIMIT:
+            break
+        raw, got404 = None, 0
+        for tpl in ILGA_XML:
+            url = tpl.format(ga=ga, ty=ty, n=n)
+            try:
+                raw = http_get(url, tries=2)
+                break
+            except urllib.error.HTTPError as e:
+                got404 += e.code == 404
+            except Exception:
+                pass
+        if raw is None and got404 == len(ILGA_XML):
+            raw = b""                    # no status file for this item (some resolutions and appointments)
+        fails = 0 if raw is not None else fails + 1
+        if fails >= 15:
+            log("Synopses: ilga.gov is not answering (%s); will try again next run" % url)
+            break
+        if raw is None:
+            continue
+        xml = raw.decode("utf-8") if b"UTF-8" in raw[:80].upper() else raw.decode("latin-1")
+        path = chunk_path(ga, ty, n)
+        if path not in chunks:
+            chunks[path] = load(path, {})
+        rec = chunks[path].get(str(n))
+        if rec is None:
+            continue
+        rec["sy"] = parse_synopsis(xml) if xml else (rec.get("sy") or [])
+        rec["syd"] = today
+        done += 1
+        time.sleep(SYN_PAUSE)
+    for p, obj in chunks.items():
+        save(p, obj)
+    left = max(0, len(todo) - done)
+    st["synopses_left"] = left
+    log("Synopses: %d bills read from ilga.gov, %d still to read" % (done, left))
 
 
 # ---------------------------------------------------------------- derived files
@@ -848,6 +938,9 @@ def main():
             collect(ga, members, status)
         except OutOfBudget as e:
             log("Stopped:", e)
+    for ga in gas:
+        if ga in ASSEMBLIES:
+            fetch_synopses(ga, status)
     finish(status, members, seen)
 
 

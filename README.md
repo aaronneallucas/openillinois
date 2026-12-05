@@ -20,6 +20,8 @@ The whole site is fewer than 100 files, so it fits in one GitHub web upload. In 
 
 **The 104th General Assembly is already loaded.** The `data/` folder in this package was built from the Open States bulk file for the 104th (made Dec. 5, 2026): 13,249 bills and resolutions, 3,100 floor roll calls, and every voter and sponsor matched to a legislator. Scheduled runs only ask the API for bills that changed since that file was made, which takes a few requests each time.
 
+**Synopses** come from the bill status files on ilga.gov, one file per bill. Each run reads up to 3,000, so the first pass through the 104th's 13,249 bills takes about a day of scheduled runs. To do it all at once, run the workflow by hand with `syn_budget` set to `15000` and `max_minutes` set to `330`. After that, a bill's synopses are read again only when it has a new action. The Data page shows how many are left.
+
 If the log shows `rate limited (429)`, lower `REQ_BUDGET` in `.github/workflows/update.yml` or run the workflow less often.
 
 ## Files
@@ -65,6 +67,7 @@ Open http://localhost:8000. Delete the `data/` folder before you commit, because
 ## Notes on the data
 
 - Only floor votes of the full chamber are used. Committee votes are skipped.
+- Synopses come from `https://www.ilga.gov/ftp/legislation/<GA>/BillStatus/XML/`. Fiscal, judicial and other notes in those files are skipped.
 - The district maps arrange districts in number order. They are not drawn to geography.
 - The bulk file lists voters by name only ("Mussman", "Turner, D."). The script matches each name to a legislator who held a seat in that chamber on the day of the vote. It uses the name spellings listed in each person's openstates/people file. Any voter it can't match is listed on the vote page as "not matched". For the 104th, every voter and sponsor matched.
 - When a legislator leaves and someone is appointed, each vote is shown under the person who held the seat that day. Someone who moved from the House to the Senate appears in both member lists.

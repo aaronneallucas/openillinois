@@ -13,7 +13,7 @@
 <h1 id="h">Bill</h1>
 <p id="ttl" style="font-size:17px;margin:4px 0 6px;max-width:900px"></p>
 <p class="small" id="links"></p>
-<div class="panel sumtext" id="sum" style="display:none"><h2>Synopsis</h2><div id="ab"></div></div>
+<div class="panel sumtext" id="sum" style="display:none"><h2>Synopsis</h2><div id="ab"></div><p class="small">Synopses are written by the Legislative Reference Bureau and published on ilga.gov.</p></div>
 <div class="two">
   <div class="panel"><h2>Sponsors</h2><div id="sp"></div></div>
   <div class="panel"><h2>Floor votes</h2><div id="votes"></div></div>
@@ -34,7 +34,13 @@
   document.getElementById("links").innerHTML=[Site.gaName(ga),(Site.TYPES[p.ty]||p.ty).replace(/s(\s|$)/,"$1"),b.fa?"Filed "+Site.fmtDate(b.fa):"",
     b.src?'<a href="'+esc(b.src)+'" target="_blank" rel="noopener">Bill status and full text on ilga.gov</a>':"",
     b.os&&/^https:/.test(b.os)?'<a href="'+esc(b.os)+'" target="_blank" rel="noopener">Open States</a>':""].filter(Boolean).join(" · ");
-  if(b.ab){document.getElementById("sum").style.display="";document.getElementById("ab").innerHTML=b.ab.split(/\n\s*\n|\n/).map(function(x){return"<p>"+esc(x)+"</p>"}).join("")}
+  var sy=Site.synopsis(b),sum=document.getElementById("sum");sum.style.display="";
+  if(sy&&(sy.intro||sy.amends.length)){
+    var h=sy.intro?'<h3 class="syh">As introduced</h3>'+Site.synText(sy.intro):"";
+    sy.amends.forEach(function(a){h+='<h3 class="syh">'+esc(a.title)+" "+Site.amendStatus(a)+"</h3>"+Site.synText(a.text)});
+    document.getElementById("ab").innerHTML=h;
+  }else if(b.ab){document.getElementById("ab").innerHTML=Site.synText(b.ab)}
+  else document.getElementById("ab").innerHTML='<p class="small">'+(sy?"No synopsis was published for this item.":"The synopsis hasn\u2019t been collected from ilga.gov yet. It usually appears within a day.")+"</p>";
   var D=await Site.directory(ga),all={};try{all=(await Site.json("data/members.json")).members||{}}catch(e){}
   var sp=b.sp||[];
   document.getElementById("sp").innerHTML=sp.length?'<ul class="blist">'+sp.map(function(s){var m=D.byId[s[0]]||all[s[0]];

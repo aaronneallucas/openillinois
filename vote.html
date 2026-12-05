@@ -30,6 +30,7 @@ h1 .pill{font-size:15px;vertical-align:middle;margin-left:8px}
 <p id="ctx" style="font-size:17px;margin:4px 0 6px;max-width:900px"></p>
 <p class="small" id="vmeta"></p>
 <div class="nav2"><a id="back" href="votes.html">&larr; All votes</a><a id="newer" style="display:none">&larr; Newer vote</a><a id="older" style="display:none">Older vote &rarr;</a></div>
+<div class="panel sumtext" id="subj" style="display:none;margin:4px 0 16px"><h2 id="subjh">What this vote was on</h2><div id="subjb"></div></div>
 <div id="yb" class="yb" style="display:none"></div>
 <div class="vtop">
   <div class="vleft"><div id="ptab"></div><div id="tally"></div><div class="small" id="other"></div><div class="lg2" id="legend"></div></div>
@@ -83,7 +84,7 @@ function light(x){var c=color(x);return c===HEX.VAC||c==="#ecece6"||c===HEX.dN||
     if(m.d&&(!seat[m.d]||k(seat[m.d].code)==="NV"))seat[m.d]=x;else(seat["x"+pid]=x);
   });
   (V.x||[]).forEach(function(r,i){seat["u"+i]={id:"",n:r[0],l:r[0],p:"",d:"",code:r[1],unmatched:true}});
-  build(ch);youBar(ch);
+  build(ch);youBar(ch);subject();
   document.getElementById("dcsv").onclick=function(){
     var rows=Object.keys(seat).map(function(s){var x=seat[s];return[x.n,x.p,x.d,CODE[x.code]||x.code]});
     Site.saveFile("illinois-"+ch+"-"+V.b+"-"+(V.date||"").slice(0,10)+".csv",Site.csv(["Member","Party","District","Vote"],rows));};
@@ -124,6 +125,24 @@ function build(ch){
     el.addEventListener("keydown",function(e){if(e.key==="Enter")el.click()});
   });
   lists();
+}
+async function subject(){
+  var b=await Site.bill(GA,V.b),s=Site.voteSubject(b,V),box=document.getElementById("subj"),el=document.getElementById("subjb");
+  if(!s)return;
+  var h="";
+  if(s.kind==="amendment"){
+    h='<h3 class="syh">'+esc(s.amend.title)+" "+Site.amendStatus(s.amend)+"</h3>"+Site.synText(s.amend.text);
+    if(s.s.intro)h+='<details class="dt"><summary>Bill as introduced</summary>'+Site.synText(s.s.intro)+"</details>";
+  }else{
+    s.adopted.slice().reverse().forEach(function(a){h+='<h3 class="syh">'+esc(a.title)+" "+Site.amendStatus(a)+"</h3>"+Site.synText(a.text)});
+    if(s.s.intro){
+      var rep=s.adopted.some(function(a){return/Replaces everything after the enacting clause/i.test(a.text)});
+      h+=s.adopted.length?'<details class="dt"'+(rep?"":" open")+'><summary>Bill as introduced'+(rep?" (replaced by an amendment)":"")+"</summary>"+Site.synText(s.s.intro)+"</details>":'<h3 class="syh">Synopsis</h3>'+Site.synText(s.s.intro);
+    }
+  }
+  if(!h)return;
+  el.innerHTML=h+'<p class="small"><a href="'+Site.billHref(GA,V.b)+'">All amendments and actions on '+esc(Site.billLabel(V.b))+" &rarr;</a></p>";
+  box.style.display="";
 }
 function R0(){var r=Site.resultPill(V.r);return r&&r.known?r.c==="y":null}
 function tip(el,e){

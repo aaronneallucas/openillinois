@@ -87,6 +87,48 @@
     var u = Site.pid(id);
     try { return (await Site.json("data/ga/" + ga + "/members/" + u.charAt(0) + ".json"))[u] || {sp: [], co: []}; } catch (e) { return {sp: [], co: []}; }
   };
+  /* ---------- synopses: as introduced and amendments (from the bill status files on ilga.gov) ---------- */
+  /* -> {intro: text, amends: [{title, ch, num, cc, text, status: adopted|tabled|pending, date}]} or null when not collected */
+  Site.synopsis = function (b) {
+    if (!b || !b.sy) return null;
+    var out = {intro: "", amends: []}, acts = b.ac || [];
+    b.sy.forEach(function (x) {
+      var t = x[0] || "";
+      if (!t || /^Synopsis/i.test(t)) { if (!out.intro) out.intro = x[1]; return; }
+      var m = t.match(/^(House|Senate)?\s*(Committee|Floor)?\s*Amendment No\.?\s*(\d+)/i), cc = t.match(/Conference Committee Report No\.?\s*(\d+)/i);
+      var a = {title: t, text: x[1], ch: m && m[1] ? m[1] : "", num: m ? +m[3] : cc ? +cc[1] : 0, cc: !!cc, status: "pending", date: ""};
+      var esc = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+      acts.forEach(function (ac) {
+        var d = ac[2] || "";
+        if (!new RegExp(esc + "(?!\\d)", "i").test(d)) return;
+        if (/\bAdopted\b/i.test(d) && !/Recommend|Be Adopted|Do Adopt|Motion/i.test(d)) { if (a.status !== "adopted") { a.status = "adopted"; a.date = ac[0]; } }
+        else if (/Tabled|Withdrawn|Postponed/i.test(d) && a.status !== "adopted") { a.status = "tabled"; a.date = ac[0]; }
+      });
+      out.amends.push(a);
+    });
+    return out;
+  };
+  Site.synText = function (t) { return String(t || "").split(/\n+/).map(function (p) { return "<p>" + Site.esc(p) + "</p>"; }).join(""); };
+  Site.amendStatus = function (a) {
+    return a.status === "adopted" ? '<span class="st law">Adopted' + (a.date ? " " + Site.fmtDate(a.date) : "") + "</span>" :
+      a.status === "tabled" ? '<span class="st introduced">Tabled or withdrawn</span>' : '<span class="st introduced">Not adopted</span>';
+  };
+  /* what a roll call was on: the amendment or report it concerned, or the bill with every amendment adopted by then */
+  Site.voteSubject = function (b, v) {
+    var s = Site.synopsis(b);
+    if (!s) return null;
+    var m = String(v.m || ""), num = (m.match(/(?:Amendment|Report)\s*(?:No\.?)?\s*(\d+)/i) || [])[1], cham = v.ch === "senate" ? "Senate" : "House", other = v.ch === "senate" ? "House" : "Senate";
+    if (num) {
+      num = +num;
+      var cc = /Conference/i.test(m), concur = /Concur/i.test(m) && !cc;
+      var hit = s.amends.filter(function (a) { return a.num === num && (cc ? a.cc : !a.cc && (!a.ch || a.ch === (concur ? other : cham))); })[0] ||
+        s.amends.filter(function (a) { return a.num === num && a.cc === cc; })[0];
+      if (hit) return {kind: "amendment", amend: hit, s: s};
+    }
+    var day = String(v.date || "").slice(0, 10);
+    return {kind: "bill", s: s, adopted: s.amends.filter(function (a) { return a.status === "adopted" && (!a.date || a.date <= day); })};
+  };
+
   /* members directory for a GA: {list, byId (full id), byPid (short id)} */
   var DIRS = {};
   Site.directory = function (ga) {

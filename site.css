@@ -173,3 +173,5 @@ a.chip.pa{background:#fff6d6;border-color:#e6c75a}
 .acts li{display:grid;grid-template-columns:100px 28px 1fr;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
 .acts .ad{color:var(--muted);white-space:nowrap}.acts .ac{font-weight:700;color:var(--muted)}
 .acts li.pa{background:#e9f7ee}
+.syh{font-size:14px;margin:14px 0 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.syh:first-child{margin-top:0}
+.sumtext p{margin:0 0 .6em;max-width:860px;line-height:1.5}

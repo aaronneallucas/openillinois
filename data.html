@@ -18,6 +18,7 @@
 <a href="https://www.ilga.gov" target="_blank" rel="noopener">Illinois General Assembly</a> website. Open States publishes its data under a public domain dedication. Current legislators’ contact details come from the
 Open States legislator files, which are updated nightly. Every bill and vote page links to the official record on ilga.gov; check important details there.</p>
 <p>The site is refreshed automatically several times a day. Each update asks Open States only for bills that changed since the previous update, so new votes and actions usually appear within a day of being posted on ilga.gov.</p>
+<p><b>Synopses</b> of each bill and of each amendment are written by the Legislative Reference Bureau and read from the bill status files on ilga.gov. A bill’s synopses are read again whenever it has a new action. Vote pages show the amendment a vote concerned, or the bill with every amendment adopted before the vote.</p>
 <p><b>Floor votes only.</b> The vote pages and member statistics use roll calls of the full House or Senate. Committee votes are left out.</p>
 <p><b>Missed votes</b> count roll calls where a member was recorded as not voting, excused or absent. <b>Votes against party</b> are Yes or No votes opposite most of the member’s own party on that roll call.
 The <b>Maverick score</b> adds, for each vote against party, the number of party members on the majority side minus the number on the member’s side.</p>
@@ -34,10 +35,10 @@ The <b>Maverick score</b> adds, for each vote against party, the number of party
   var up=new Date(st.updated);
   document.getElementById("cards").innerHTML=card("Last update",isNaN(up)?"—":up.toLocaleString([], {dateStyle:"medium",timeStyle:"short"}),"")+
     card("API requests last update",st.requests_last_run==null?"—":st.requests_last_run,"Open States");
-  document.getElementById("gas").innerHTML='<table class="tbl"><thead><tr><th>General Assembly</th><th>State</th><th>Changes read through</th><th class="num">Bills read last update</th><th class="num">Votes saved last update</th></tr></thead><tbody>'+
+  document.getElementById("gas").innerHTML='<table class="tbl"><thead><tr><th>General Assembly</th><th>State</th><th>Changes read through</th><th class="num">Bills read last update</th><th class="num">Votes saved last update</th><th class="num">Synopses still to read</th></tr></thead><tbody>'+
     a.assemblies.map(function(g){var s=(st.ga||{})[g.ga]||{};
       return"<tr><td>"+Site.gaName(g.ga)+" ("+g.years+")</td><td>"+(s.backfill_done?'<span class="st law">Up to date</span>':'<span class="st passed1">Backfilling</span>')+"</td><td>"+esc(s.cursor?new Date(s.cursor).toLocaleString():"—")+
-        '</td><td class="num">'+(s.last_run_bills||0)+'</td><td class="num">'+(s.last_run_votes||0)+"</td></tr>"}).join("")+"</tbody></table>"+
+        '</td><td class="num">'+(s.last_run_bills||0)+'</td><td class="num">'+(s.last_run_votes||0)+'</td><td class="num">'+(s.synopses_left==null?"\u2014":s.synopses_left.toLocaleString())+"</td></tr>"}).join("")+"</tbody></table>"+
     '<p class="small">“Backfilling” means the first full download of this General Assembly is still in progress; it is spread over several updates to stay within the Open States request limit.</p>';
   document.getElementById("log").textContent=(st.log||[]).join("\n")||"No log yet.";
   var L=[["data/members.json","All legislators seen, with contact details (JSON)"]];
