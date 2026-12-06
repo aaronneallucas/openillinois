@@ -6,14 +6,19 @@ on:
   workflow_dispatch:
     inputs:
       req_budget:
-        description: "Max Open States API requests this run (20 bills each; the run also stops at 240 a day)"
+        description: "Max Open States API requests this run (20 bills each; 240 a day; not used once votes come from ilga.gov)"
         default: "30"
       gas:
         description: "General Assemblies to update, comma separated (blank = the latest)"
         default: ""
-      syn_budget:
-        description: "Max bill status files read from ilga.gov for synopses (0 skips)"
-        default: "3000"
+      ilga_budget:
+        description: "Max ilga.gov requests for bills and roll call PDFs (0 skips)"
+        default: "2500"
+      vote_source:
+        description: "Which source the site's votes come from (auto switches to ilga.gov once the two sources agree)"
+        type: choice
+        options: [auto, ilga, openstates]
+        default: auto
       hear_budget:
         description: "Max ilga.gov pages read for committee hearings and witness slips (0 skips)"
         default: "600"
@@ -42,6 +47,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyyaml
+      - name: Install pdftotext (reads ilga.gov roll call PDFs)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - name: Collect data
         env:
           OPENSTATES_API_KEY: ${{ secrets.OPENSTATES_API_KEY }}
@@ -49,7 +56,8 @@ jobs:
           REQ_BUDGET: ${{ inputs.req_budget || '30' }}
           GAS: ${{ inputs.gas }}
           FULL_REFRESH: ${{ inputs.full_refresh && '1' || '' }}
-          SYN_BUDGET: ${{ inputs.syn_budget || '3000' }}
+          ILGA_BUDGET: ${{ inputs.ilga_budget || '2500' }}
+          VOTE_SOURCE: ${{ inputs.vote_source != 'auto' && inputs.vote_source || '' }}
           HEAR_BUDGET: ${{ inputs.hear_budget || '600' }}
           RUN_LIMIT_MIN: ${{ inputs.max_minutes || '50' }}
         run: python update.py

@@ -51,8 +51,8 @@
   document.querySelectorAll("#f button").forEach(function(b){b.onclick=function(){flt=b.dataset.f;apply()}});
   document.getElementById("q").oninput=apply;
   document.getElementById("dcsv").onclick=function(){
-    Site.saveFile("illinois-"+ch+"-votes-"+ga+".csv",Site.csv(["Date","Bill","Motion","Result","Yes","No","Present","Not voting","Dem yes","Dem no","Rep yes","Rep no","Title","Page"],
-      cur.map(function(v){return[v.date,Site.billLabel(v.b),v.m,v.r,v.yes,v.no,v.p,v.nv,v.dY,v.dN,v.rY,v.rN,v.t,new URL(Site.voteHref(ga,v.id),location.href).href]})));};
+    Site.saveFile("illinois-"+ch+"-votes-"+ga+".csv",Site.csv(["Date","Bill","Motion","Result","Yes","No","Present","Not voting","Excused","Dem yes","Dem no","Rep yes","Rep no","Title","Page"],
+      cur.map(function(v){return[v.date,Site.billLabel(v.b),v.m,v.r,v.yes,v.no,v.p,v.nv,v.ex||0,v.dY,v.dN,v.rY,v.rN,v.t,new URL(Site.voteHref(ga,v.id),location.href).href]})));};
   apply();
 })();
 </script>

@@ -14,15 +14,17 @@
 <div class="panel"><h2>Update status</h2><div class="cards" id="cards"></div><div id="gas"></div><details class="dt"><summary>Log of the last update</summary><pre id="log"></pre></details></div>
 <div class="panel"><h2>Downloads</h2><ul class="blist" id="dl"></ul></div>
 <div class="panel prose"><h2>Sources and methods</h2>
-<p>Bills, sponsors, actions and roll call votes come from <a href="https://openstates.org" target="_blank" rel="noopener">Open States</a>, a project of Plural Policy that collects them from the
-<a href="https://www.ilga.gov" target="_blank" rel="noopener">Illinois General Assembly</a> website. Open States publishes its data under a public domain dedication. Current legislators’ contact details come from the
-Open States legislator files, which are updated nightly. Every bill and vote page links to the official record on ilga.gov; check important details there.</p>
-<p>The site is refreshed automatically several times a day. Each update asks Open States only for bills that changed since the previous update, so new votes and actions usually appear within a day of being posted on ilga.gov.</p>
+<p>Bills, sponsors, actions, synopses and roll call votes come directly from the <a href="https://www.ilga.gov" target="_blank" rel="noopener">Illinois General Assembly</a> website:
+each bill’s status file on ilga.gov, and the official roll call PDF for every House and Senate floor vote. Each update reads only the bills whose status files have changed and the roll calls posted since the last update.
+The list of legislators, their districts and contact details come from the <a href="https://github.com/openstates/people" target="_blank" rel="noopener">Open States legislator files</a> (Plural Policy, public domain), which are updated nightly.
+Every bill and vote page links to the official record on ilga.gov; check important details there.</p>
+<p>The site first used <a href="https://openstates.org" target="_blank" rel="noopener">Open States</a> for bills and votes. While the switch to ilga.gov is under way, the two sources are compared roll call by roll call (the table below shows the result), and the site moves its votes to ilga.gov once every roll call has been read and they agree.</p>
+<p>The site is refreshed automatically several times a day, so new votes and actions usually appear within a few hours of being posted on ilga.gov.</p>
 <p><b>Synopses</b> of each bill and of each amendment are written by the Legislative Reference Bureau and read from the bill status files on ilga.gov. A bill’s synopses are read again whenever it has a new action. Vote pages show the amendment a vote concerned, or the bill with every amendment adopted before the vote.</p>
 <p><b>Lobbyists</b> come from the Illinois Secretary of State’s lobbying registrations, published on the <a href="https://data.illinois.gov" target="_blank" rel="noopener">state data portal</a> (Active Lobbying Entities and their exclusive lobbyists, contractual lobbyists and clients, past five years). They are refreshed once a day. They don’t show which bills or officials a lobbyist worked with, or what was spent.</p>
 <p><b>Committee hearings and witness slips</b> are read from the hearing pages on ilga.gov: each committee’s hearings, the bills posted, committee votes, and every witness slip (name, firm or organization, who they represent, and the kind of testimony). Upcoming and recent hearings are read again every few hours, and each hearing once more after it has passed. A slip is flagged as a <b>registered lobbyist</b> when the name matches a registered lobbyist and the firm or organization matches one they lobby for (their own registration, or a client of their lobbying firm, allowing for differences in how the name is written); a <b>name match</b> when only the name matches, which may be a different person; and a <b>lobbying entity</b> or <b>client</b> when the firm or organization matches a registration.</p>
 <p><b>Floor votes only.</b> The vote pages and member statistics use roll calls of the full House or Senate. Committee votes are left out.</p>
-<p><b>Missed votes</b> count roll calls where a member was recorded as not voting, excused or absent. <b>Votes against party</b> are Yes or No votes opposite most of the member’s own party on that roll call.
+<p><b>Missed votes</b> count roll calls where a member was recorded as not voting or absent. Members recorded as <b>excused</b> (an absence the chamber approved) are counted separately and are not counted as missed. <b>Votes against party</b> are Yes or No votes opposite most of the member’s own party on that roll call.
 The <b>Maverick score</b> adds, for each vote against party, the number of party members on the majority side minus the number on the member’s side.</p>
 <p><b>District maps</b> place each House or Senate district in a numbered box, in order of district number (Senate district <i>n</i> covers House districts 2<i>n</i>&minus;1 and 2<i>n</i>). They are not geographic maps.</p>
 <p><b>Former members.</b> When a legislator leaves during a General Assembly and someone is appointed, both appear in the member lists; each vote is shown under the person who held the seat that day.</p>
@@ -36,12 +38,14 @@ The <b>Maverick score</b> adds, for each vote against party, the number of party
   function card(k,v,d){return'<div class="card"><div class="k">'+k+'</div><div class="v" style="font-size:18px">'+v+'</div><div class="d">'+(d||"")+"</div></div>"}
   var up=new Date(st.updated);
   document.getElementById("cards").innerHTML=card("Last update",isNaN(up)?"—":up.toLocaleString([], {dateStyle:"medium",timeStyle:"short"}),"")+
-    card("API requests last update",st.requests_last_run==null?"—":st.requests_last_run,"Open States");
-  document.getElementById("gas").innerHTML='<table class="tbl"><thead><tr><th>General Assembly</th><th>State</th><th>Changes read through</th><th class="num">Bills read last update</th><th class="num">Votes saved last update</th><th class="num">Synopses still to read</th></tr></thead><tbody>'+
-    a.assemblies.map(function(g){var s=(st.ga||{})[g.ga]||{};
-      return"<tr><td>"+Site.gaName(g.ga)+" ("+g.years+")</td><td>"+(s.backfill_done?'<span class="st law">Up to date</span>':'<span class="st passed1">Backfilling</span>')+"</td><td>"+esc(s.cursor?new Date(s.cursor).toLocaleString():"—")+
-        '</td><td class="num">'+(s.last_run_bills||0)+'</td><td class="num">'+(s.last_run_votes||0)+'</td><td class="num">'+(s.synopses_left==null?"\u2014":s.synopses_left.toLocaleString())+"</td></tr>"}).join("")+"</tbody></table>"+
-    '<p class="small">“Backfilling” means the first full download of this General Assembly is still in progress; it is spread over several updates to stay within the Open States request limit.</p>';
+    card("Open States requests last update",st.requests_last_run==null?"—":st.requests_last_run,"");
+  function n(x){return x==null?"\u2014":Number(x).toLocaleString()}
+  document.getElementById("gas").innerHTML='<table class="tbl"><thead><tr><th>General Assembly</th><th>Votes from</th><th class="num">Bill files to read</th><th class="num">Bills to check</th><th class="num">Roll calls matched</th><th class="num">Votes agree</th></tr></thead><tbody>'+
+    a.assemblies.map(function(g){var s=(st.ilga||{})[g.ga]||{},c=s.check||{};
+      return"<tr><td>"+Site.gaName(g.ga)+" ("+g.years+")</td><td>"+(g.vdir==="votes_ilga"?'<span class="st law">ilga.gov</span>':'<span class="st passed1">Open States</span>')+
+        '</td><td class="num">'+n(s.bills_left)+'</td><td class="num">'+n(s.vote_bills_left)+'</td><td class="num">'+(c.os_votes?n(c.matched)+" of "+n(c.os_votes):"\u2014")+
+        '</td><td class="num">'+(c.member_agreement==null?"\u2014":(c.member_agreement*100).toFixed(2)+"%")+"</td></tr>"}).join("")+"</tbody></table>"+
+    '<p class="small">“Bill files to read” and “Bills to check” count what ilga.gov reading has left; “Roll calls matched” counts the Open States roll calls found on ilga.gov, and “Votes agree” the share of members recorded the same way in both. The first full read of ilga.gov is spread over several updates. The site switches to ilga.gov when nothing is left to read, at least 97% of the Open States roll calls have been found and at least 99% of member votes agree; votes that differ are listed in the update log.</p>';
   document.getElementById("log").textContent=(st.log||[]).join("\n")||"No log yet.";
   var L=[["data/members.json","All legislators seen, with contact details (JSON)"]];
   a.assemblies.forEach(function(g){var p="data/ga/"+g.ga+"/",n=Site.ordinal(g.ga)+" GA: ";
@@ -51,7 +55,7 @@ The <b>Maverick score</b> adds, for each vote against party, the number of party
   L.push(["data/lobby/lobby.json","Lobbying registrations: entities, lobbyists, outside lobbyists and clients (JSON)"]);
   L.push([Site.REPO+"/archive/refs/heads/main.zip","Everything: the whole site and data folder (ZIP from GitHub)"]);
   document.getElementById("dl").innerHTML=L.map(function(x){return'<li><a href="'+esc(x[0])+'">'+esc(x[1])+'</a> <span class="bd">'+esc(x[0].replace(Site.REPO+"/",""))+"</span></li>"}).join("")+
-    '<li class="small">Vote, member and bill pages also have CSV download buttons. In the vote matrix, y/n = voted with party, Y/N = voted against party, p = present, m = missed, - = not in office.</li>';
+    '<li class="small">Vote, member and bill pages also have CSV download buttons. In the vote matrix, y/n = voted with party, Y/N = voted against party, p = present, m = missed (not voting or absent), e = excused, - = not in office.</li>';
 })();
 </script>
 </body>

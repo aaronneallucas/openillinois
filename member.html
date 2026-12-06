@@ -35,7 +35,7 @@
 <script src="site.js"></script>
 <script>
 var esc=Site.esc;
-var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present","cg"],m:["Not voting","cg"]};
+var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present","cg"],m:["Not voting","cg"],e:["Excused","cg"]};
 (async function(){
   Site.nav("members");
   var g=await Site.pickGA(),ga=g.ga,pid=Site.qs().get("id"),D=await Site.directory(ga),qch=Site.qs().get("chamber"),ME=qch?D.entry(pid,qch):D.byPid[pid];
@@ -63,7 +63,7 @@ var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present
   if(rows.length&&ME.cur){document.getElementById("contact").style.display="";document.getElementById("cdl").innerHTML=rows.map(function(r){return"<dt>"+r[0]+"</dt><dd>"+r[1]+"</dd>"}).join("")}
   function card(k,v,d){return'<div class="card"><div class="k">'+k+'</div><div class="v">'+v+'</div><div class="d">'+(d||"")+"</div></div>"}
   document.getElementById("cards").innerHTML=card("Votes",(s.eligible||0).toLocaleString(),(s.yes||0)+" yes · "+(s.no||0)+" no · "+(s.present||0)+" present")+
-    card("Missed votes",Site.pct(s.missed,s.eligible),(s.missed||0)+" missed · rank "+Site.rankText(R,"missed",ME.id))+
+    card("Missed votes",Site.pct(s.missed,s.eligible),(s.missed||0)+" missed"+(s.excused?" · "+s.excused+" excused (not counted)":"")+" · rank "+Site.rankText(R,"missed",ME.id))+
     card("Against party",Site.pct(s.against,s.partyVotes),(s.against||0)+" votes · rank "+Site.rankText(R,"against",ME.id))+
     card("Maverick score",(s.maverick||0).toLocaleString(),"rank "+Site.rankText(R,"maverick",ME.id))+
     card("Bills sponsored",ME.sp||0,(ME.co||0)+" cosponsored");
@@ -85,13 +85,13 @@ var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present
       '</td><td class="num">'+(r.mv||"")+"</td></tr>"}
   function apply(){
     var terms=document.getElementById("vq").value.toLowerCase().split(/\s+/).filter(Boolean);
-    cur=VR.filter(function(r){if(vf==="against"&&"YN".indexOf(r.c)<0)return false;if(vf==="missed"&&r.c!=="m")return false;
+    cur=VR.filter(function(r){if(vf==="against"&&"YN".indexOf(r.c)<0)return false;if(vf==="missed"&&r.c!=="m")return false;if(vf==="excused"&&r.c!=="e")return false;
       var hay=(r.v.b+" "+Site.billLabel(r.v.b)+" "+(r.v.t||"")+" "+(r.v.m||"")).toLowerCase();return terms.every(function(t){return hay.indexOf(t)>-1})});
     document.querySelectorAll("#vf button").forEach(function(b){b.classList.toggle("on",b.dataset.f===vf)});
     draw(cur,row);
     if(!cur.length)document.getElementById("vb").innerHTML='<tr><td colspan="7" class="small">No votes to show.</td></tr>';
   }
-  document.getElementById("vf").innerHTML=[["all","All votes ("+VR.length+")"],["against","Against party ("+(s.against||0)+")"],["missed","Missed ("+(s.missed||0)+")"]].map(function(f){return'<button type="button" data-f="'+f[0]+'">'+f[1]+"</button>"}).join("");
+  document.getElementById("vf").innerHTML=[["all","All votes ("+VR.length+")"],["against","Against party ("+(s.against||0)+")"],["missed","Missed ("+(s.missed||0)+")"]].concat(s.excused?[["excused","Excused ("+s.excused+")"]]:[]).map(function(f){return'<button type="button" data-f="'+f[0]+'">'+f[1]+"</button>"}).join("");
   document.querySelectorAll("#vf button").forEach(function(b){b.onclick=function(){vf=b.dataset.f;apply()}});
   document.getElementById("vq").oninput=apply;apply();
   document.getElementById("dlv").onclick=function(){Site.saveFile(ME.n.replace(/[^A-Za-z0-9]+/g,"-")+"-votes-"+ga+".csv",Site.csv(["Date","Bill","Title","Motion","Result","Member voted","Against party","Maverick points"],

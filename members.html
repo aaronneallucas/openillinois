@@ -29,10 +29,10 @@ Members who served for less than a quarter of the votes are not ranked. <button 
   var D=await Site.directory(ga),list=D.list.filter(function(m){return m.ch===ch}),R=Site.ranks(D.list,ch);
   document.getElementById("sub").textContent=Site.gaName(ga)+" ("+g.years+") · "+list.filter(function(m){return m.cur}).length+" current members"+
     (list.some(function(m){return!m.cur})?" plus former members who served during this General Assembly":"")+".";
-  var C=[["n","Member"],["p","Party"],["d","District"],["v","Votes"],["mi","Missed"],["ag","Against party"],["mv","Maverick score"],["sp","Bills sponsored"]];
+  var C=[["n","Member"],["p","Party"],["d","District"],["v","Votes"],["mi","Missed"],["ex","Excused"],["ag","Against party"],["mv","Maverick score"],["sp","Bills sponsored"]];
   function val(m,k){var s=m.s||{};
     if(k==="n")return(m.l||m.n).toLowerCase();if(k==="p")return m.p;if(k==="d")return+m.d||999;if(k==="v")return s.eligible||0;
-    if(k==="mi")return s.eligible?s.missed/s.eligible:-1;if(k==="ag")return s.partyVotes?s.against/s.partyVotes:-1;if(k==="mv")return s.maverick||0;if(k==="sp")return m.sp||0}
+    if(k==="mi")return s.eligible?s.missed/s.eligible:-1;if(k==="ex")return s.excused||0;if(k==="ag")return s.partyVotes?s.against/s.partyVotes:-1;if(k==="mv")return s.maverick||0;if(k==="sp")return m.sp||0}
   document.getElementById("th").innerHTML=C.map(function(c){return'<th'+(c[0]==="n"||c[0]==="p"?"":' class="num"')+'><button type="button" data-k="'+c[0]+'">'+c[1]+"</button></th>"}).join("");
   document.querySelectorAll("#th button").forEach(function(b){b.onclick=function(){if(sort===b.dataset.k)dir=-dir;else{sort=b.dataset.k;dir=(sort==="n"||sort==="p"||sort==="d")?1:-1}draw()}});
   document.getElementById("f").innerHTML="<span>Party:</span>"+[["ALL","All"],["D","Democratic"],["R","Republican"]].map(function(p){return'<button type="button" data-p="'+p[0]+'">'+p[1]+"</button>"}).join("");
@@ -48,12 +48,12 @@ Members who served for less than a quarter of the votes are not ranked. <button 
     cur.sort(function(a,b){var x=val(a,sort),y=val(b,sort);return(x<y?-1:x>y?1:0)*dir||String(a.l).localeCompare(String(b.l))});
     document.getElementById("tb").innerHTML=cur.map(function(m){var s=m.s||{};
       return"<tr><td><a href=\""+Site.memberHref(m.id,ga,ch)+"\">"+esc(m.n)+"</a>"+(m.cur?"":' <span class="fm">(former)</span>')+"</td><td>"+Site.badge(m.p)+"</td><td class=\"num\">"+esc(m.d)+
-        '</td><td class="num">'+(s.eligible||0)+'</td><td class="num">'+Site.pct(s.missed,s.eligible)+rk("missed",m.id)+'</td><td class="num">'+Site.pct(s.against,s.partyVotes)+rk("against",m.id)+
+        '</td><td class="num">'+(s.eligible||0)+'</td><td class="num">'+Site.pct(s.missed,s.eligible)+rk("missed",m.id)+'</td><td class="num">'+(s.excused||0)+'</td><td class="num">'+Site.pct(s.against,s.partyVotes)+rk("against",m.id)+
         '</td><td class="num">'+(s.maverick||0).toLocaleString()+rk("maverick",m.id)+'</td><td class="num">'+(m.sp||0)+"</td></tr>"}).join("");
   }
   document.getElementById("dcsv").onclick=function(){
-    Site.saveFile("illinois-"+ch+"-members-"+ga+".csv",Site.csv(["Member","Party","District","Current","Votes","Missed","Missed %","Against party","Against party %","Maverick score","Bills sponsored","Bills cosponsored"],
-      cur.map(function(m){var s=m.s||{};return[m.n,m.p,m.d,m.cur?"yes":"no",s.eligible||0,s.missed||0,Site.pct(s.missed,s.eligible),s.against||0,Site.pct(s.against,s.partyVotes),s.maverick||0,m.sp||0,m.co||0]})));};
+    Site.saveFile("illinois-"+ch+"-members-"+ga+".csv",Site.csv(["Member","Party","District","Current","Votes","Missed","Missed %","Excused","Against party","Against party %","Maverick score","Bills sponsored","Bills cosponsored"],
+      cur.map(function(m){var s=m.s||{};return[m.n,m.p,m.d,m.cur?"yes":"no",s.eligible||0,s.missed||0,Site.pct(s.missed,s.eligible),s.excused||0,s.against||0,Site.pct(s.against,s.partyVotes),s.maverick||0,m.sp||0,m.co||0]})));};
   draw();
 })();
 </script>

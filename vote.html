@@ -42,19 +42,19 @@ h1 .pill{font-size:15px;vertical-align:middle;margin-left:8px}
 <div class="cols">
   <div><h2 class="cy" id="hy"></h2><div class="list big" id="ly"></div></div>
   <div><h2 class="cn" id="hn"></h2><div class="list big" id="ln"></div></div>
-  <div class="stack"><h2 class="cg" id="hp"></h2><div class="list p" id="lp"></div><h2 class="cg" id="hv"></h2><div class="list nv" id="lv"></div></div>
+  <div class="stack"><h2 class="cg" id="hp"></h2><div class="list p" id="lp"></div><h2 class="cg" id="hv"></h2><div class="list nv" id="lv"></div><h2 class="cg" id="he"></h2><div class="list p" id="le"></div></div>
 </div>
 <div id="tip" role="tooltip"></div>
 <script src="site.js"></script>
 <script>
 var esc=Site.esc,HEX=Site.HEX,GA,V,DIR,SEATS={house:118,senate:59},seat={},pf="ALL";
 var CODE={Y:"Yes",N:"No",P:"Present",NV:"Not voting",E:"Excused",A:"Absent"};
-function k(code){return code==="Y"||code==="N"||code==="P"?code:code?"NV":"VAC"}
+function k(code){return code==="Y"||code==="N"||code==="P"||code==="E"?code:code?"NV":"VAC"}
 function color(x){
   if(!x)return"#ecece6";
   var kk=k(x.code);
   if(kk==="Y"||kk==="N")return HEX[(x.p||"I").toLowerCase()+kk]||HEX.P;
-  return kk==="P"?HEX.P:HEX.VAC;}
+  return kk==="P"?HEX.P:HEX.VAC;}   /* not voting and excused share a color; the popup and lists tell them apart */
 /* Present and not-voting boxes are outlined in the member's party color, so they can be told apart by party */
 function outline(x){if(!x)return"inset 0 0 0 1px #c9c9c0";var kk=k(x.code);if(kk==="Y"||kk==="N")return"inset 0 0 0 1px rgba(128,128,128,.4)";
   return"inset 0 0 0 3px "+({D:HEX.dY,R:HEX.rY,I:HEX.iY}[x.p]||"#8a8a8a")}
@@ -84,7 +84,7 @@ function light(x){var c=color(x);return c===HEX.VAC||c==="#ecece6"||c===HEX.dN||
     var m=DIR.entry(pid,V.ch)||{n:pid,p:"",d:""},d=(V.dist&&V.dist[pid])||m.d;
     var x={id:pid,n:m.n,l:m.l||m.n,p:m.p,d:d,code:V.v[pid]};
     m={d:d};
-    if(m.d&&(!seat[m.d]||k(seat[m.d].code)==="NV"))seat[m.d]=x;else(seat["x"+pid]=x);
+    if(m.d&&(!seat[m.d]||k(seat[m.d].code)==="NV"||k(seat[m.d].code)==="E"))seat[m.d]=x;else(seat["x"+pid]=x);
   });
   (V.x||[]).forEach(function(r,i){seat["u"+i]={id:"",n:r[0],l:r[0],p:"",d:"",code:r[1],unmatched:true}});
   build(ch);youBar(ch);subject();
@@ -102,7 +102,7 @@ function build(ch){
   for(var d=1;d<=n;d++){var x=seat[String(d)];
     h+='<div class="d'+(light(x)?" lt":"")+'" tabindex="0" data-d="'+d+'" style="background:'+color(x)+";box-shadow:"+outline(x)+'" aria-label="District '+d+'">'+d+"</div>"}
   m.innerHTML=h;
-  var c={dY:0,dN:0,rY:0,rN:0,iY:0,iN:0,dP:0,rP:0,iP:0,dNV:0,rNV:0,iNV:0,yes:0,no:0},vac=0;
+  var c={dY:0,dN:0,rY:0,rN:0,iY:0,iN:0,dP:0,rP:0,iP:0,dNV:0,rNV:0,iNV:0,dE:0,rE:0,iE:0,yes:0,no:0},vac=0;
   for(d=1;d<=n;d++)if(!seat[String(d)])vac++;
   Object.keys(seat).forEach(function(s){var x=seat[s],kk=k(x.code),p=(x.p||"i").toLowerCase();
     if(kk==="Y")c.yes++;if(kk==="N")c.no++;
@@ -161,7 +161,7 @@ function move(e){var t=document.getElementById("tip"),x=e.clientX+14,y=e.clientY
   t.style.left=x+"px";t.style.top=y+"px";}
 function lists(){
   document.querySelectorAll("#filters button").forEach(function(b){b.classList.toggle("on",b.dataset.p===pf)});
-  var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean),G={Y:[],N:[],P:[],NV:[]};
+  var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean),G={Y:[],N:[],P:[],NV:[],E:[]};
   Object.keys(seat).forEach(function(s){var x=seat[s],kk=k(x.code);if(!G[kk])return;
     if(pf!=="ALL"&&x.p!==pf)return;
     var hay=(x.n+" district "+x.d+" "+x.d).toLowerCase();
@@ -170,11 +170,11 @@ function lists(){
   Object.keys(G).forEach(function(kk){G[kk].sort(function(a,b){return String(a.l).localeCompare(String(b.l),undefined,{sensitivity:"base"})})});
   function fill(el,arr){el.innerHTML=arr.length?arr.map(function(x){
     return'<div><i class="sw" style="background:'+color(x)+";box-shadow:"+outline(x).replace("3px","2px")+'"></i>'+(x.id?'<a href="'+Site.memberHref(x.id,GA,V.ch)+'">'+esc(x.n)+"</a>":esc(x.n))+
-      "<small>"+(x.unmatched?"not matched":(x.p||"?")+" · District "+esc(x.d))+(x.code==="E"?" · excused":x.code==="A"?" · absent":"")+"</small></div>"}).join(""):"<div><small>None</small></div>"}
-  fill(document.getElementById("ly"),G.Y);fill(document.getElementById("ln"),G.N);fill(document.getElementById("lp"),G.P);fill(document.getElementById("lv"),G.NV);
+      "<small>"+(x.unmatched?"not matched":(x.p||"?")+" · District "+esc(x.d))+(x.code==="A"?" · absent":"")+"</small></div>"}).join(""):"<div><small>None</small></div>"}
+  fill(document.getElementById("ly"),G.Y);fill(document.getElementById("ln"),G.N);fill(document.getElementById("lp"),G.P);fill(document.getElementById("lv"),G.NV);fill(document.getElementById("le"),G.E);
   document.getElementById("hy").textContent="Voted YES ("+G.Y.length+")";document.getElementById("hn").textContent="Voted NO ("+G.N.length+")";
-  document.getElementById("hp").textContent="Present ("+G.P.length+")";document.getElementById("hv").textContent="Not voting ("+G.NV.length+")";
-  var all=[].concat(G.Y,G.N,G.P,G.NV),ring=terms.length&&all.length===1?all[0].d:null;
+  document.getElementById("hp").textContent="Present ("+G.P.length+")";document.getElementById("hv").textContent="Not voting ("+G.NV.length+")";document.getElementById("he").textContent="Excused ("+G.E.length+")";
+  var all=[].concat(G.Y,G.N,G.P,G.NV,G.E),ring=terms.length&&all.length===1?all[0].d:null;
   document.querySelectorAll("#map .d").forEach(function(d){d.classList.toggle("hit",d.dataset.d===ring)});
   document.getElementById("qn").textContent=terms.length?(all.length===1?"1 match (circled in gold on the map)":all.length+" matches"):"";
 }
