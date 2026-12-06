@@ -52,7 +52,7 @@ details.grp .tog{color:var(--fg);text-decoration:underline}details.grp[open] .to
   var sp=b.sp||[];
   document.getElementById("sp").innerHTML=sp.length?'<ul class="blist">'+sp.map(function(s){var m=D.byId[s[0]]||all[s[0]];
     var name=m?Site.who({ch:m.ch,n:m.n}):s[1];
-    return"<li>"+(s[0]&&m?'<a href="'+Site.memberHref(s[0],ga)+'">'+esc(name)+"</a> "+Site.badge(m.p):esc(name))+' <span class="bd">'+(s[2]?"Chief sponsor":esc(s[3]&&s[3]!=="cosponsor"?s[3]:"Cosponsor"))+(m&&m.d?" · District "+esc(m.d):"")+"</span></li>"}).join("")+"</ul>":'<p class="small">No sponsors listed.</p>';
+    return"<li>"+(s[0]&&m?'<a href="'+Site.memberHref(s[0],ga)+'">'+esc(name)+"</a> "+Site.badge(m.p):esc(name))+' <span class="bd">'+(s[2]?(/^Chief (Senate|House) Sponsor$/.test(s[3])?esc(s[3].replace(" Sponsor"," sponsor")):"Chief sponsor"):esc(s[3]&&s[3]!=="cosponsor"?s[3].replace("Co-Sponsor","co-sponsor"):"Cosponsor"))+(m&&m.d?" · District "+esc(m.d):"")+"</span></li>"}).join("")+"</ul>":'<p class="small">No sponsors listed.</p>';
   var vs=[];
   for(const id of b.v||[]){try{var v=await Site.vote(ga,id);if(!v)continue;
     var c={yes:0,no:0};Object.keys(v.v).forEach(function(k){if(v.v[k]==="Y")c.yes++;if(v.v[k]==="N")c.no++});(v.x||[]).forEach(function(x){if(x[1]==="Y")c.yes++;if(x[1]==="N")c.no++});

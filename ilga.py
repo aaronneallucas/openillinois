@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 
 BASE = "https://www.ilga.gov"
 PAUSE = float(os.environ.get("ILGA_PAUSE") or 0.2)
+VERSION = 2          # raise to make the next runs read every bill status file again
 STORE = "votes_ilga"
 CODES = {"Y", "N", "P", "NV", "E", "A"}
 RESULT_WORDS = {"PASSED", "LOST", "FAILED", "CONCURRED", "NON-CONCURRED", "ADOPTED", "NOT ADOPTED", "RECEDED", "OVERRIDDEN",
@@ -136,7 +137,7 @@ SPLIT = re.compile(r"\s*,(?!\s*(?:Jr|Sr|II|III|IV)\b)\s*|\s+and\s+")
 
 
 def split_sponsors(text, ch, known, match, nkey):
-    """'Rep. Edgar González, Jr.-Lilian Jiménez, Dagmara Avelar and Anna Moeller' -> names in order.
+    """'Rep. Edgar González, Jr.-Lilian Jiménez, Dagmara Avelar and Anna Moeller' -> [(name, chief co-sponsor?)] in order.
     The chief sponsor is joined to the next name by a hyphen, which hyphenated surnames also use, so a hyphen
     splits only where the names on both sides are known members."""
     text = re.sub(r"^\(?\s*(Rep|Sen)s?\.\s*", "", text.strip()).rstrip(") ").strip()
@@ -145,17 +146,31 @@ def split_sponsors(text, ch, known, match, nkey):
     ok = lambda nm: nm in known or nkey(nm) in match.idx      # a whole name as written somewhere, not a guess
     out = []
     for i, piece in enumerate(p.strip() for p in SPLIT.split(text) if p and p.strip()):
-        if i == 0 and "-" in piece:
-            for m in re.finditer(r"\s*-\s*", piece):
-                left, right = piece[:m.start()].strip(), piece[m.end():].strip()
-                if right[:1].isupper() and ok(left) and ok(right):
-                    out += [left, right]
-                    break
-            else:
-                out.append(piece)
-        else:
-            out.append(piece)
+        # names hyphenated to the chief sponsor are the chief co-sponsors
+        out += [(nm, i == 0 and j > 0) for j, nm in enumerate(split_hyphens(piece, ok))]
     return out
+
+
+def split_hyphens(piece, ok):
+    """'Diane Blair-Sherlock-Jaime M. Andrade, Jr.-Maura Hirschauer' -> three names: cut at hyphens so that every
+    part is a known name, using as few cuts as possible (so hyphenated surnames stay whole)."""
+    if "-" not in piece or ok(piece):
+        return [piece]
+    cuts = [(m.start(), m.end()) for m in re.finditer(r"\s*-\s*", piece)]
+    starts = [0] + [e for _, e in cuts]
+    ends = [s for s, _ in cuts] + [len(piece)]
+    # best[i] = fewest parts covering the text before starts[i]; parts run from starts[i] to some ends[j], j >= i
+    best = {0: []}
+    for i in range(len(starts)):
+        if i not in best:
+            continue
+        for j in range(i, len(ends)):
+            part = piece[starts[i]:ends[j]].strip()
+            if part and ok(part):
+                cand = best[i] + [part]
+                if j + 1 not in best or len(cand) < len(best[j + 1]):
+                    best[j + 1] = cand
+    return best.get(len(starts)) or [piece]
 
 
 def parse_bill_xml(xml, U):
@@ -167,11 +182,14 @@ def parse_bill_xml(xml, U):
         desc = U.DOTS.sub(" ", _t(a)).strip()
         who = "G" if re.match(r"(Governor|Gov\.)\b", desc) else {"House": "H", "Senate": "S"}.get(_t(ch), "")
         acts.append([_date(d), who, desc, act_classes(desc)])
-    blocks = []
-    for blk in re.findall(r"<sponsor>(.*?)</sponsor>", xml, re.S):
-        head = _t((re.search(r"<sponsorhead\d*>(.*?)</sponsorhead\d*>", blk, re.S) or [None, ""])[1])
-        text = _t((re.search(r"<sponsors>(.*?)</sponsors>", blk, re.S) or [None, ""])[1])
-        ch = "senate" if re.search(r"Senate", head) or text.lstrip("( ").startswith("Sen") else "house"
+    # sponsor lists: <sponsors> for the chamber of origin, <altsponsors> "(Sen. A-B, C)" for the other chamber
+    blocks, head = [], ""
+    for tag, val in re.findall(r"<(sponsorhead\d*|sponsors|altsponsors)>(.*?)</\1>", xml, re.S):
+        if tag.startswith("sponsorhead"):
+            head = _t(val)
+            continue
+        text = _t(val)
+        ch = "senate" if text.lstrip("( ").startswith("Sen") or (re.search(r"Senate", head) and not text.startswith("Rep")) else "house"
         if text:
             blocks.append((ch, text))
     return {"t": title, "ac": acts, "sy": U.parse_synopsis(xml), "blocks": blocks}
@@ -187,13 +205,14 @@ def bill_sponsors(p, origin, match, fa, nkey):
     rows = []
     blocks = sorted(p.get("blocks") or [], key=lambda b: b[0] != origin)
     for ch, text in blocks:
-        for i, name in enumerate(split_sponsors(text, ch, known, match, nkey)):
+        for i, (name, chief_co) in enumerate(split_sponsors(text, ch, known, match, nkey)):
             if i == 0:
                 rows.append((name, ch, 1, "Chief Sponsor" if ch == origin else "Chief %s Sponsor" % ("Senate" if ch == "senate" else "House")))
             else:
-                rows.append((name, ch, 0, "Chief Co-Sponsor" if (name, ch) in cco else "cosponsor"))
-    if not rows:
-        rows = from_acts
+                rows.append((name, ch, 0, "Chief Co-Sponsor" if chief_co or (name, ch) in cco else "cosponsor"))
+    # a chamber whose list is missing from the file: take that chamber's sponsors from the actions
+    listed = {ch for ch, _ in blocks}
+    rows += [r for r in from_acts if r[1] not in listed]
     # chief sponsors first, then chief co-sponsors, then co-sponsors
     order = {"Chief Co-Sponsor": 1, "cosponsor": 2}
     rows = sorted(rows, key=lambda r: order.get(r[3], 0))
@@ -217,6 +236,8 @@ def read_bills(U, ga, members, st, budget, deadline, log):
     except Exception as e:
         log("ilga.gov: could not read the bill status folder: %s" % repr(e)[:150])
         return used
+    if st.get("ver") != VERSION:           # the way bill files are read changed: read them all again
+        st["mt"], st["ver"] = {}, VERSION
     mt = st.setdefault("mt", {})
     todo = [f for f, stamp in listing.items() if mt.get(f) != stamp]
     # House and Senate bills first, then the rest
