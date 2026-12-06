@@ -36,23 +36,25 @@ def links(html, base):
     return out
 
 
-B = "https://www.ilga.gov/Legislation/BillStatus?DocNum=3762&GAID=18&DocTypeID=HB&SessionID=114&GA=104"
 pages = {
-    "bill_HB3762.html": B,
-    "ftp_root.html": "https://www.ilga.gov/ftp/legislation/104/",
-    "ftp_billstatus.html": "https://www.ilga.gov/ftp/legislation/104/BillStatus/",
-    "ftp_xml_HB3762.xml": "https://www.ilga.gov/ftp/legislation/104/BillStatus/XML/10400HB3762.xml",
-    "ftp_votehistory.html": "https://www.ilga.gov/ftp/legislation/104/votehistory/",
-    "legis_votes.html": "https://www.ilga.gov/Legislation/Votes?DocNum=3762&GAID=18&DocTypeID=HB&SessionID=114&GA=104",
+    "vh_HB22.html": "https://www.ilga.gov/Legislation/BillStatus/VoteHistory?GAID=18&DocNum=22&DocTypeID=HB&LegId=0&SessionID=114",
+    "vh_SB25.html": "https://www.ilga.gov/Legislation/BillStatus/VoteHistory?GAID=18&DocNum=25&DocTypeID=SB&LegId=0&SessionID=114",
+    "bill_HB22.html": "https://www.ilga.gov/Legislation/BillStatus?DocNum=22&GAID=18&DocTypeID=HB&SessionID=114&GA=104",
+    "ftp_html_dir.html": "https://www.ilga.gov/ftp/legislation/104/BillStatus/HTML/",
+    "ftp_HB_dir.html": "https://www.ilga.gov/ftp/legislation/104/HB/",
 }
 html = {n: get(u, n) for n, u in pages.items()}
+leg = re.search(r"LegId=(\d{3,})", html.get("bill_HB22.html", ""))
+if leg:
+    html["vh2_HB22.html"] = get("https://www.ilga.gov/Legislation/BillStatus/VoteHistory?GAID=18&DocNum=22&DocTypeID=HB&LegId=%s&SessionID=114" % leg.group(1), "vh2_HB22.html")
+    pages["vh2_HB22.html"] = "https://www.ilga.gov/"
 i = 0
-for name in ("bill_HB3762.html", "legis_votes.html", "ftp_root.html", "ftp_billstatus.html", "ftp_votehistory.html"):
-    for u in [x for x in links(html.get(name, ""), pages[name]) if re.search(r"vote|Vote|roll|tally|\.pdf|xml|XML|json", x)][:10]:
+for name in list(html):
+    for u in [x for x in links(html.get(name, ""), pages.get(name, "https://www.ilga.gov/")) if re.search(r"[Vv]ote|roll|\.pdf|votehistory", x) and "FOIA" not in x and "Testimony" not in x and "Media" not in x][:8]:
         i += 1
         get(u, "link%02d_%s" % (i, re.sub(r"[^A-Za-z0-9]+", "_", u.split("ilga.gov")[-1])[:80] + ".html"))
 with open(os.path.join(OUT, "links.txt"), "w") as f:
     for name, h in html.items():
         f.write("== %s\n" % name)
-        for u in links(h, pages[name]):
+        for u in links(h, pages.get(name, "https://www.ilga.gov/")):
             f.write(u + "\n")
