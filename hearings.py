@@ -143,7 +143,10 @@ def collect(U, ga, status, budget, pause=0.3):
                 raise
             except Exception as e:
                 U.log("Hearings: could not read the %s committee list: %s" % (ch, repr(e)[:150]))
-        for cid, (ch, name, code) in sorted(comms.items()):
+        U.log("Hearings: %d committees; reading each committee's list of hearings" % len(comms))
+        for ci, (cid, (ch, name, code)) in enumerate(sorted(comms.items())):
+            if ci and ci % 25 == 0:
+                U.log("  %d of %d committee hearing lists read (%d hearings so far)" % (ci, len(comms), len(hears)))
             try:
                 rows = parse_hearing_list(get("/%s/Committees/Hearings/%s" % (CHAMBERS[ch], cid)), cid)
             except StopIteration:
@@ -175,6 +178,7 @@ def collect(U, ga, status, budget, pause=0.3):
         due_list = [h for h in hears.values() if due(h)]
         todo = sorted([h for h in due_list if not h.get("f")], key=lambda h: h.get("d") or "", reverse=True) + \
             sorted([h for h in due_list if h.get("f")], key=lambda h: h.get("d") or "", reverse=True)     # unread first, newest first
+        U.log("Hearings: %d hearings known; reading details and witness slips for %d" % (len(hears), len(todo)))
         n_h = n_s = 0
         for h in todo:
             ch = CHAMBERS[h["ch"]]
@@ -223,7 +227,7 @@ def collect(U, ga, status, budget, pause=0.3):
                 if (h.get("d") or "9") < (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M"):
                     h["fin"] = True
             n_h += 1
-            if n_h % 50 == 0:
+            if n_h % 10 == 0:
                 U.log("  %d hearings read (%d witness slip pages)" % (n_h, n_s))
     except StopIteration:
         pass
