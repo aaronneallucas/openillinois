@@ -10,6 +10,10 @@ body{max-width:1300px}
 .items .row2{display:grid;grid-template-columns:150px 1fr 220px 190px;gap:10px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}
 .items .row2:hover{background:#f6f6f1}.items .row2.on{background:#efefe8}
 .items .cnts span{margin-right:8px;font-size:13px}
+.items .lobline{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:13px;margin-top:-2px}
+.items .lobline .lb{margin-left:0}
+.showbtn{margin-left:auto;font-size:13px;padding:3px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer;font-weight:600}
+.row2.on .showbtn{background:var(--fg);color:#fff}
 @media(max-width:800px){.items .row2{grid-template-columns:1fr}}
 .slipbox{padding:12px 10px 18px;border-bottom:2px solid var(--line)}
 .slipbox .tbl td{font-size:13px}
@@ -21,7 +25,7 @@ body{max-width:1300px}
 <h1 id="h">Hearing</h1>
 <p class="sub" id="sub"></p>
 <div class="panel" id="info"></div>
-<div class="panel"><h2>Bills posted to this hearing</h2><p class="small">Select a bill to see its witness slips.</p><div class="items" id="items"></div></div>
+<div class="panel"><h2>Bills posted to this hearing</h2><p class="small">Each bill shows its witness slip counts and any registered lobbyists or lobbying groups that filed. Use <b>Show witness slips</b> on a bill to see every slip, with lobbyists flagged.</p><div class="items" id="items"></div></div>
 <script src="site.js"></script>
 <script>
 var esc=Site.esc,GA,H,F,SL;
@@ -41,6 +45,15 @@ var esc=Site.esc,GA,H,F,SL;
     '<dt>On ilga.gov</dt><dd><a href="https://www.ilga.gov/'+(H.ch==="senate"?"Senate":"House")+"/hearings/details/"+H.cid+"/"+H.id+'" target="_blank" rel="noopener">Hearing details</a></dd></dl>'+
     (H.f?"":'<p class="small">This hearing hasn’t been read from ilga.gov yet.</p>');
   F=(await Site.slipFlags(GA))||{};
+  var LR=await Site.lobby(),LD=LR&&LR.d,T=Site.title;
+  /* names of the lobbyists and lobbying organizations among one item's witness slips, without loading the slips */
+  function lobNames(fl){var seen={},out=[];
+    ["p","o","n"].forEach(function(p){Object.keys(fl[p]||{}).forEach(function(k){var f=fl[p][k],key,n;
+      if(f[0]&&f[1]===2){key="l"+f[0];n=Site.personName(LD&&LD.lob[f[0]]||"")}
+      else if(f[2]&&f[2].charAt(0)!=="c"){key="e"+f[2];n=T(LD&&LD.ent[f[2]]?LD.ent[f[2]][0]:"")}
+      else if(f[0]){key="l"+f[0];n=Site.personName(LD&&LD.lob[f[0]]||"")+"?"}
+      if(!key||!n||seen[key+p])return;seen[key+p]=1;out.push('<span class="'+Site.POS[p][1]+'">'+esc(n)+"</span>")})});
+    return out}
   var bills={};
   for(const it of H.items||[]){if(!bills[it.b])bills[it.b]=await Site.bill(GA,it.b)}
   document.getElementById("items").innerHTML=(H.items||[]).map(function(it,i){
@@ -48,15 +61,18 @@ var esc=Site.esc,GA,H,F,SL;
     return'<div class="row2" data-i="'+i+'" tabindex="0"><div><a href="'+Site.billHref(GA,it.b)+'"><b>'+esc(Site.billLabel(it.b))+"</b></a>"+(it.a?" "+esc(it.a):"")+"</div>"+
       '<div class="small" style="margin:0">'+esc(b?Site.clip(b.t,90):"")+"</div>"+
       "<div>"+(it.vm?esc(it.vm)+": <b>"+esc(it.r||"")+"</b> "+esc(it.t||""):'<span class="small">No committee vote</span>')+"</div>"+
-      '<div class="cnts">'+(it.n?'<span class="cy">'+it.n[0]+' for</span><span class="cn">'+it.n[1]+' against</span>'+(it.n[2]?'<span class="cg">'+it.n[2]+" none</span>":"")+(nl?'<span class="lb">'+nl+" lobbyist"+(nl>1?"s":"")+"</span>":""):'<span class="small">—</span>')+"</div></div>"+
+      '<div class="cnts">'+(it.n?'<span class="cy">'+it.n[0]+' for</span><span class="cn">'+it.n[1]+' against</span>'+(it.n[2]?'<span class="cg">'+it.n[2]+" none</span>":""):'<span class="small">—</span>')+"</div>"+
+      (function(){var ln=lobNames(fl);return'<div class="lobline">'+(ln.length?'<span class="lb">'+ln.length+" lobbyist"+(ln.length>1?"s":"")+" or lobbying group"+(ln.length>1?"s":"")+"</span> <span>"+ln.slice(0,6).join(", ")+(ln.length>6?" and "+(ln.length-6)+" more":"")+"</span>":"")+
+        (it.n?'<button type="button" class="showbtn" aria-expanded="false">Show witness slips'+(ln.length?" and lobbyists":"")+" \u25be</button>":"")+"</div>"})()+"</div>"+
       '<div class="slipbox" id="sb'+i+'" style="display:none"></div>'}).join("")||'<p class="small">No bills were posted to this hearing.</p>';
   document.querySelectorAll(".row2").forEach(function(r){r.onclick=function(e){if(e.target.closest("a"))return;toggle(+r.dataset.i)};r.onkeydown=function(e){if(e.key==="Enter")toggle(+r.dataset.i)}});
   var only=(H.items||[]).length===1;if(only)toggle(0);
 })();
 async function toggle(i){
   var box=document.getElementById("sb"+i),row=document.querySelector('.row2[data-i="'+i+'"]');
-  if(box.style.display!=="none"){box.style.display="none";row.classList.remove("on");return}
-  box.style.display="";row.classList.add("on");box.innerHTML='<p class="small">Loading witness slips…</p>';
+  var btn=row.querySelector(".showbtn");
+  if(box.style.display!=="none"){box.style.display="none";row.classList.remove("on");if(btn){btn.setAttribute("aria-expanded","false");btn.innerHTML=btn.innerHTML.replace("Hide","Show").replace("\u25b4","\u25be")}return}
+  box.style.display="";row.classList.add("on");if(btn){btn.setAttribute("aria-expanded","true");btn.innerHTML=btn.innerHTML.replace("Show","Hide").replace("\u25be","\u25b4")}box.innerHTML='<p class="small">Loading witness slips…</p>';
   SL=SL||await Site.slips(GA,H.id);
   var it=H.items[i],s=(SL||{})[H.id+"-"+it.doc],fl=F[H.id+"-"+it.doc]||{},pos="p",lo=false;
   if(!s){box.innerHTML='<p class="small">No witness slips collected for this item.</p>';return}

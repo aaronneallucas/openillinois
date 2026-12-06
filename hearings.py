@@ -13,6 +13,8 @@ Saved under data/ga/<ga>/hearings/:
                     each slip is [name, firm/business/agency, representing, testimony]
   flags.json        which slips match a registered lobbyist or lobbying entity (rebuilt every run)
   by_lobby.json     for each lobbyist and lobbying entity, the slips that matched them
+  by_bill.json      for each bill, the slips that matched a lobbyist, lobbying entity or client
+  lobby_summary.json  for each lobbyist / entity / client: [hearings, bills supported, opposed, no position, name-only matches]
 
 A hearing is read again while it is upcoming or recent (slips can be filed until the hearing ends) and once more
 after it has passed; older hearings are not read again.
@@ -298,7 +300,7 @@ def flag(U, ga):
     for y, e, c in lob.get("ct", []):
         links.setdefault(c, set()).add(e)
     hinfo = {h["id"]: h for h in idx.get("hearings") or []}
-    flags, by = {}, {}
+    flags, by, bybill = {}, {}, {}
     for k in range(SLIP_FILES):
         sf = U.load(os.path.join(out, "slips-%02d.json" % k), {}) or {}
         for key, sl in sf.items():
@@ -321,12 +323,27 @@ def flag(U, ga):
                     eid = eid[0] if eid else ""
                     flags.setdefault(key, {}).setdefault(pos, {})[str(i)] = [lid, lvl, eid]
                     row = [hid, doc, bill, pos, (h.get("d") or "")[:10], r[0], r[2] or r[1]]
+                    if bill:
+                        bybill.setdefault(bill.split("(")[0], []).append([hid, bill, pos, (h.get("d") or "")[:10], r[0], r[2] or r[1], lid, lvl, eid])
                     if lid:
                         by.setdefault("l" + lid, []).append(row + [lvl])
                     if eid:
                         by.setdefault(("" if eid.startswith("c") else "e") + eid, []).append(row + [lvl])
     for v in by.values():
         v.sort(key=lambda r: (r[4], r[0]), reverse=True)
+    # per lobbyist / entity / client: hearings attended and bills supported, opposed or neutral on.
+    # For lobbyists only slips where name and organization both match count; name-only matches are counted apart.
+    summary = {}
+    for k, rows in by.items():
+        sure = [r for r in rows if not (k.startswith("l") and r[7] != 2)]
+        bills = {"p": set(), "o": set(), "n": set()}
+        for r in sure:
+            bills[r[3]].add(r[2].split("(")[0])
+        summary[k] = [len({r[0] for r in sure}), len(bills["p"]), len(bills["o"]), len(bills["n"]), len(rows) - len(sure)]
+    for v in bybill.values():
+        v.sort(key=lambda r: (r[3], r[0]))
     U.save(os.path.join(out, "flags.json"), flags)
     U.save(os.path.join(out, "by_lobby.json"), by)
+    U.save(os.path.join(out, "by_bill.json"), bybill)
+    U.save(os.path.join(out, "lobby_summary.json"), summary)
     U.log("Hearings: %d witness slips matched lobbyists or lobbying entities" % sum(len(r) for f in flags.values() for r in f.values()))

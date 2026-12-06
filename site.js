@@ -155,6 +155,8 @@
   function once(k, f) { if (!HC[k]) HC[k] = f().catch(function () { return null; }); return HC[k]; }
   Site.hearings = function (ga) { return once("h" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/index.json"); }); };
   Site.slipFlags = function (ga) { return once("f" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/flags.json"); }); };
+  Site.byBill = function (ga) { return once("bb" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/by_bill.json"); }); };
+  Site.lobbySummary = function (ga) { return once("ls" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/lobby_summary.json"); }); };
   Site.byLobby = function (ga) { return once("b" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/by_lobby.json"); }); };
   Site.slips = function (ga, hid) {
     var k = ("0" + (parseInt(hid, 10) % 32)).slice(-2);
@@ -201,6 +203,10 @@
       if (i > 0 && small[w]) return w;
       return w.replace(/^([a-z])/, function (c) { return c.toUpperCase(); }).replace(/^(mc)([a-z])/, function (m, a, b) { return "Mc" + b.toUpperCase(); }).replace(/^o'([a-z])/, function (m, c) { return "O'" + c.toUpperCase(); });
     }).join("");
+  };
+  Site.personName = function (s) {   /* "KARMIN, AARON J" -> "Aaron J Karmin" */
+    var t = Site.title(s), m = t.match(/^([^,]+),\s*(.+)$/);
+    return m ? m[2] + " " + m[1] : t;
   };
   Site.lobbyHref = function (t, id) { return "lobby.html?t=" + t + "&id=" + encodeURIComponent(id); };
 
