@@ -1,0 +1,15 @@
+name: Probe ilga XML
+on: push
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'P'
+          import sys; sys.path.insert(0,'.')
+          import update as U, re
+          for n in ["HB0024","HB0226","SB0090","HR0649"]:
+              x=U.http_get("https://www.ilga.gov/ftp/legislation/104/BillStatus/XML/10400%s.xml"%n).decode("utf-8","replace")
+              print("=====",n); print(x[:x.find("<lastaction>")])
+          P
