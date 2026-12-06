@@ -14,6 +14,7 @@ Saved under data/ga/<ga>/hearings/:
   flags.json        which slips match a registered lobbyist or lobbying entity (rebuilt every run)
   by_lobby.json     for each lobbyist and lobbying entity, the slips that matched them
   by_bill.json      for each bill, the slips that matched a lobbyist, lobbying entity or client
+  people.json       distinct registered lobbyists and people from lobbying groups per hearing ("<id>") and item ("<id>-<doc>")
   lobby_summary.json  for each lobbyist / entity / client: [hearings, bills supported, opposed, no position, name-only matches]
 
 A hearing is read again while it is upcoming or recent (slips can be filed until the hearing ends) and once more
@@ -245,6 +246,9 @@ def collect(U, ga, status, budget, pause=0.3):
 # ---------------------------------------------------------------- lobbyist matching
 SUFFIX = {"jr", "sr", "ii", "iii", "iv", "esq", "phd", "md"}
 TITLES = {"dr", "mr", "mrs", "ms", "rep", "sen", "hon", "rev", "prof"}
+GENERIC = {"association", "council", "department", "group", "center", "centers", "foundation", "society", "network", "coalition",
+           "alliance", "institute", "services", "service", "committee", "national", "state", "american", "chicago", "county",
+           "city", "office", "public", "affairs", "government", "legislative", "community", "health", "care", "agency"}
 ORGWORDS = {"the", "inc", "incorporated", "llc", "ltd", "lp", "llp", "pc", "co", "corp", "corporation", "company", "of", "and", "for", "il", "ill", "illinois"}
 
 
@@ -295,12 +299,18 @@ def flag(U, ga):
         k = org_key(n)
         if k:
             orgs.setdefault(k, set()).add("c" + cid)
+    # the organizations each lobbyist works for: their own registrations, plus every entity that hired their firm
+    hired = {}
+    for y, e, c in lob.get("ct", []):
+        hired.setdefault(c, set()).add(e)
     for y, e, l in lob.get("ex", []):
         links.setdefault(l, set()).add(e)
-    for y, e, c in lob.get("ct", []):
-        links.setdefault(c, set()).add(e)
+        links[l] |= hired.get(e, set())
+    for c, es in hired.items():
+        links.setdefault(c, set()).update(es)
+    ent_words = {eid: set(org_key(a[0]).split()) - GENERIC for eid, a in lob.get("ent", {}).items()}
     hinfo = {h["id"]: h for h in idx.get("hearings") or []}
-    flags, by, bybill = {}, {}, {}
+    flags, by, bybill, hsum = {}, {}, {}, {}
     for k in range(SLIP_FILES):
         sf = U.load(os.path.join(out, "slips-%02d.json" % k), {}) or {}
         for key, sl in sf.items():
@@ -317,18 +327,31 @@ def flag(U, ga):
                     lid, lvl = "", 0
                     if lids:
                         strong = [l for l in lids if links.get(l, set()) & ents]
+                        if not strong:
+                            # same organization written differently ("AARP IL" / "AARP Illinois Legislative Office")
+                            words = [set(org_key(x).split()) - GENERIC for x in (r[1], r[2]) if x]
+                            strong = [l for l in lids if any(w and ent_words.get(e) and (w <= ent_words[e] or ent_words[e] <= w)
+                                                             for w in words for e in links.get(l, ()))]
                         lid = sorted(strong or lids)[0]
                         lvl = 2 if strong else 1
                     eid = sorted(e for e in ents if not e.startswith("c"))[:1] or sorted(ents)[:1]
                     eid = eid[0] if eid else ""
                     flags.setdefault(key, {}).setdefault(pos, {})[str(i)] = [lid, lvl, eid]
+                    who = person_key(r[0]) or r[0].lower()
+                    for scope in (hid, key):
+                        t = hsum.setdefault(scope, [set(), set()])
+                        if lid and lvl == 2:
+                            t[0].add(who)
+                        if eid:
+                            t[1].add(who)
                     row = [hid, doc, bill, pos, (h.get("d") or "")[:10], r[0], r[2] or r[1]]
+                    # by_lobby rows: [hearing, document, bill, position, date, witness, organization, level, lobbyist id, entity id]
                     if bill:
                         bybill.setdefault(bill.split("(")[0], []).append([hid, bill, pos, (h.get("d") or "")[:10], r[0], r[2] or r[1], lid, lvl, eid])
                     if lid:
-                        by.setdefault("l" + lid, []).append(row + [lvl])
+                        by.setdefault("l" + lid, []).append(row + [lvl, lid, eid])
                     if eid:
-                        by.setdefault(("" if eid.startswith("c") else "e") + eid, []).append(row + [lvl])
+                        by.setdefault(("" if eid.startswith("c") else "e") + eid, []).append(row + [lvl, lid, eid])
     for v in by.values():
         v.sort(key=lambda r: (r[4], r[0]), reverse=True)
     # per lobbyist / entity / client: hearings attended and bills supported, opposed or neutral on.
@@ -345,5 +368,7 @@ def flag(U, ga):
     U.save(os.path.join(out, "flags.json"), flags)
     U.save(os.path.join(out, "by_lobby.json"), by)
     U.save(os.path.join(out, "by_bill.json"), bybill)
+    # distinct people per hearing and per hearing item: [registered lobbyists, people from lobbying groups]
+    U.save(os.path.join(out, "people.json"), {k: [len(v[0]), len(v[1])] for k, v in sorted(hsum.items())})
     U.save(os.path.join(out, "lobby_summary.json"), summary)
     U.log("Hearings: %d witness slips matched lobbyists or lobbying entities" % sum(len(r) for f in flags.values() for r in f.values()))

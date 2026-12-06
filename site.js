@@ -155,6 +155,7 @@
   function once(k, f) { if (!HC[k]) HC[k] = f().catch(function () { return null; }); return HC[k]; }
   Site.hearings = function (ga) { return once("h" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/index.json"); }); };
   Site.slipFlags = function (ga) { return once("f" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/flags.json"); }); };
+  Site.hearingPeople = function (ga) { return once("hp" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/people.json"); }); };
   Site.byBill = function (ga) { return once("bb" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/by_bill.json"); }); };
   Site.lobbySummary = function (ga) { return once("ls" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/lobby_summary.json"); }); };
   Site.byLobby = function (ga) { return once("b" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/by_lobby.json"); }); };
