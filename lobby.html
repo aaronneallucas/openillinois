@@ -45,7 +45,7 @@
       var a=d.ent[id]||[""],ys=Object.keys(E.years).concat(Object.keys(X.H[id]||{})).filter(function(y,i,s){return s.indexOf(y)===i});
       document.title=nameOf("e",id)+" — lobbying";
       document.getElementById("h").textContent=nameOf("e",id);
-      document.getElementById("sub").innerHTML="Lobbying entity"+(a[1]||a[2]?" · "+esc(T([a[1],a[2]].filter(Boolean).join(", ")))+(a[3]?" "+esc(a[3]):"")+(a[4]?" "+esc(a[4]):""):"")+
+      document.getElementById("sub").innerHTML="Lobbying entity"+(a[1]||a[2]?" · "+esc([T(a[1]),T(a[2])].filter(Boolean).join(", "))+(a[3]?" "+esc(a[3]):"")+(a[4]?" "+esc(a[4]):""):"")+
         (ys.length?" · registered "+ys.slice().sort().join(", "):"");
       yearChips(ys);
       var y=E.years[yr]||{ex:[],ct:[],cl:[]};

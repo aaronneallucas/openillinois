@@ -19,6 +19,7 @@
 Open States legislator files, which are updated nightly. Every bill and vote page links to the official record on ilga.gov; check important details there.</p>
 <p>The site is refreshed automatically several times a day. Each update asks Open States only for bills that changed since the previous update, so new votes and actions usually appear within a day of being posted on ilga.gov.</p>
 <p><b>Synopses</b> of each bill and of each amendment are written by the Legislative Reference Bureau and read from the bill status files on ilga.gov. A bill’s synopses are read again whenever it has a new action. Vote pages show the amendment a vote concerned, or the bill with every amendment adopted before the vote.</p>
+<p><b>Lobbyists</b> come from the Illinois Secretary of State’s lobbying registrations, published on the <a href="https://data.illinois.gov" target="_blank" rel="noopener">state data portal</a> (Active Lobbying Entities and their exclusive lobbyists, contractual lobbyists and clients, past five years). They are refreshed once a day. They don’t show which bills or officials a lobbyist worked with, or what was spent.</p>
 <p><b>Floor votes only.</b> The vote pages and member statistics use roll calls of the full House or Senate. Committee votes are left out.</p>
 <p><b>Missed votes</b> count roll calls where a member was recorded as not voting, excused or absent. <b>Votes against party</b> are Yes or No votes opposite most of the member’s own party on that roll call.
 The <b>Maverick score</b> adds, for each vote against party, the number of party members on the majority side minus the number on the member’s side.</p>
@@ -46,6 +47,7 @@ The <b>Maverick score</b> adds, for each vote against party, the number of party
     L.push([p+"directory.json",n+"members with vote statistics (JSON)"],[p+"house/index.json",n+"House roll calls (JSON)"],[p+"senate/index.json",n+"Senate roll calls (JSON)"],
       [p+"house/matrix.json",n+"House vote matrix, one character per member per roll call (JSON)"],[p+"senate/matrix.json",n+"Senate vote matrix (JSON)"],
       [p+"billlist/HB.json",n+"House Bills list (JSON)"],[p+"billlist/SB.json",n+"Senate Bills list (JSON)"],[p+"stats.json",n+"counts by day (JSON)"])});
+  L.push(["data/lobby/lobby.json","Lobbying registrations: entities, lobbyists, outside lobbyists and clients (JSON)"]);
   L.push([Site.REPO+"/archive/refs/heads/main.zip","Everything: the whole site and data folder (ZIP from GitHub)"]);
   document.getElementById("dl").innerHTML=L.map(function(x){return'<li><a href="'+esc(x[0])+'">'+esc(x[1])+'</a> <span class="bd">'+esc(x[0].replace(Site.REPO+"/",""))+"</span></li>"}).join("")+
     '<li class="small">Vote, member and bill pages also have CSV download buttons. In the vote matrix, y/n = voted with party, Y/N = voted against party, p = present, m = missed, - = not in office.</li>';

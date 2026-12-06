@@ -36,6 +36,7 @@ If the log shows `rate limited (429)`, lower `REQ_BUDGET` in `.github/workflows/
 | `votes.html`, `vote.html` | Vote lists and individual vote pages with the district map. |
 | `members.html`, `member.html` | Member rankings and individual member pages. |
 | `bills.html`, `bill.html` | Bill lists by type and status, and individual bill pages with sponsors, floor votes and actions. |
+| `lobbying.py`, `lobbyists.html`, `lobby.html` | The Lobbyists tab: registrations from the Illinois Secretary of State on data.illinois.gov, refreshed once a day by `update.py`. |
 | `you.html`, `compare.html`, `data.html` | The Rep. You, Compare and Data pages. |
 | `tests/make_mock.py` | Makes fake Open States data so you can test without an API key. |
 
