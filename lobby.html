@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lobbying</title>
+<link rel="stylesheet" href="site.css">
+<style>body{max-width:1100px}.yrs{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 14px}.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;align-items:start}.blist li{padding:6px 0}</style>
+</head>
+<body>
+<div id="nav"></div>
+<p class="small" style="margin-bottom:0"><a id="back" href="lobbyists.html">&larr; All lobbyists</a></p>
+<h1 id="h">Lobbying</h1>
+<p class="sub" id="sub"></p>
+<div class="yrs chips" id="yrs"></div>
+<div class="three" id="main"></div>
+<p class="small" id="note">Registrations from the Illinois Secretary of State, through the state data portal (data.illinois.gov). Names are shown as filed, with capitalization adjusted.</p>
+<script src="site.js"></script>
+<script>
+(async function(){
+  Site.nav("lobby");
+  var esc=Site.esc,T=Site.title,X=await Site.lobby(),qs=Site.qs(),t=qs.get("t")||"e",id=qs.get("id")||"";
+  if(!X){document.getElementById("h").textContent="Lobbying data not collected yet";return}
+  var d=X.d,yr=qs.get("year")||"";
+  function nameOf(kind,i){return T(kind==="e"?(d.ent[i]||[""])[0]:kind==="l"?d.lob[i]:kind==="c"?d.cli[i]:d.con[i])||("#"+i)}
+  /* an outside lobbyist id may be a registered entity (a firm), an in-house lobbyist, or neither */
+  function conLink(i){
+    if(d.ent[i])return'<a href="'+Site.lobbyHref("e",i)+'">'+esc(nameOf("e",i))+"</a>";
+    if(d.lob[i]&&T(d.lob[i])===T(d.con[i]))return'<a href="'+Site.lobbyHref("l",i)+'">'+esc(nameOf("l",i))+"</a>";
+    return'<a href="'+Site.lobbyHref("o",i)+'">'+esc(nameOf("o",i))+"</a>";
+  }
+  function entLink(i){return'<a href="'+Site.lobbyHref("e",i)+'">'+esc(nameOf("e",i))+"</a>"}
+  function list(title,items,link,empty){
+    items=items.slice().sort(function(a,b){return link(a).replace(/<[^>]+>/g,"").localeCompare(link(b).replace(/<[^>]+>/g,""))});
+    return'<div class="panel"><h2>'+title+" ("+items.length+')</h2><ul class="blist">'+(items.map(function(i){return"<li>"+link(i)+"</li>"}).join("")||'<li class="small">'+empty+"</li>")+"</ul></div>"}
+  function yearChips(ys){
+    ys=ys.slice().sort().reverse();if(!yr||ys.indexOf(yr)<0)yr=ys[0]||"";
+    document.getElementById("yrs").innerHTML=ys.length>1?ys.map(function(y){return'<button type="button" data-y="'+y+'"'+(y===yr?' class="on"':"")+">"+y+"</button>"}).join(""):"";
+    document.querySelectorAll("#yrs button").forEach(function(b){b.onclick=function(){yr=b.dataset.y;history.replaceState(null,"",Site.lobbyHref(t,id)+"&year="+yr);draw()}});
+  }
+  function draw(){
+    var h="";
+    if(t==="e"){
+      var E=X.E[id];if(!E){document.getElementById("h").textContent="Not found";return}
+      var a=d.ent[id]||[""],ys=Object.keys(E.years).concat(Object.keys(X.H[id]||{})).filter(function(y,i,s){return s.indexOf(y)===i});
+      document.title=nameOf("e",id)+" — lobbying";
+      document.getElementById("h").textContent=nameOf("e",id);
+      document.getElementById("sub").innerHTML="Lobbying entity"+(a[1]||a[2]?" · "+esc(T([a[1],a[2]].filter(Boolean).join(", ")))+(a[3]?" "+esc(a[3]):"")+(a[4]?" "+esc(a[4]):""):"")+
+        (ys.length?" · registered "+ys.slice().sort().join(", "):"");
+      yearChips(ys);
+      var y=E.years[yr]||{ex:[],ct:[],cl:[]};
+      h+=list("In-house lobbyists",y.ex,function(i){return'<a href="'+Site.lobbyHref("l",i)+'">'+esc(nameOf("l",i))+"</a>"},"None registered for "+yr+".");
+      h+=list("Outside lobbyists hired",y.ct,conLink,"None registered for "+yr+".");
+      if(y.cl.length)h+=list("Clients",y.cl,function(i){return'<a href="'+Site.lobbyHref("c",i)+'">'+esc(nameOf("c",i))+"</a>"},"");
+      var hb=(X.H[id]||{})[yr]||[];
+      if(hb.length)h+=list("Hired as an outside lobbyist by",hb,entLink,"");
+    }else{
+      var map=t==="l"?X.L:t==="c"?X.C:X.H,src=t==="l"?d.lob:t==="c"?d.cli:d.con,M=map[id];
+      if(!src[id]||!M){document.getElementById("h").textContent="Not found";return}
+      var label={l:"In-house lobbyist",c:"Client of a lobbying firm",o:"Outside lobbyist"}[t];
+      document.title=nameOf(t,id)+" — lobbying";
+      document.getElementById("h").textContent=nameOf(t,id);
+      document.getElementById("sub").textContent=label+" · registered "+Object.keys(M).sort().join(", ");
+      yearChips(Object.keys(M));
+      h+=list({l:"Registered as a lobbyist for",c:"Represented by",o:"Hired by"}[t],M[yr]||[],entLink,"None for "+yr+".");
+      if(t==="l"&&X.H[id])h+=list("Also hired as an outside lobbyist by",(X.H[id][yr]||[]),entLink,"None for "+yr+".");
+    }
+    document.getElementById("main").innerHTML=h;
+  }
+  draw();
+})();
+</script>
+</body>
+</html>

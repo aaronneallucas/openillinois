@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lobbyists</title>
+<link rel="stylesheet" href="site.css">
+<style>body{max-width:1200px}.ctl{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}.tbl td a{text-decoration:none}.tbl td a:hover{text-decoration:underline}</style>
+</head>
+<body>
+<div id="nav"></div>
+<h1>Lobbyists</h1>
+<p class="sub" id="sub">Who is registered to lobby state government in Illinois, who they work for, and who hires them.</p>
+<div class="cards" id="cards"></div>
+<div class="chips" id="kinds"></div>
+<div class="ctl"><input id="q" type="search" placeholder="Search by name" style="flex:1 1 280px;max-width:480px;margin:0"><label class="small" style="margin:0">Year <select id="yr"></select></label><span class="small" id="cnt" style="margin:0"></span></div>
+<div id="pg1"></div>
+<div class="tblwrap"><table class="tbl"><thead><tr id="th"></tr></thead><tbody id="tb"></tbody></table></div>
+<div id="pg2"></div>
+<p class="small"><button id="dcsv" type="button">Download this list (CSV)</button></p>
+<div class="panel prose small" style="max-width:900px">
+<p><b>Lobbying entities</b> are the businesses, groups and governments registered to lobby. <b>In-house lobbyists</b> are the people each entity registers as its own lobbyists.
+<b>Outside lobbyists</b> are the lobbying firms or consultants an entity hires. <b>Clients</b> are the people or organizations a lobbying firm represents.</p>
+<p>Registrations come from the Illinois Secretary of State through the state data portal and cover the past five registration years. They don’t say which bills a lobbyist worked on.</p>
+</div>
+<script src="site.js"></script>
+<script>
+(async function(){
+  Site.nav("lobby");
+  var esc=Site.esc,T=Site.title,X=await Site.lobby(),qs=Site.qs(),kind=qs.get("k")||"e";
+  if(!X){document.getElementById("sub").textContent="Lobbying data hasn’t been collected yet. It is added by the next data update.";return}
+  var d=X.d,years=d.years,yr=years.indexOf(qs.get("year"))>-1?qs.get("year"):years[0];
+  document.getElementById("yr").innerHTML='<option value="all">All years</option>'+years.map(function(y){return'<option'+(y===yr?" selected":"")+'>'+y+"</option>"}).join("");
+  function inYear(map,id){var x=map[id]||{};return yr==="all"?Object.keys(x).length>0:!!x[yr]}
+  function ents(map,id){var x=map[id]||{},s={};Object.keys(x).forEach(function(y){if(yr==="all"||y===yr)x[y].forEach(function(e){s[e]=1})});return Object.keys(s)}
+  function entYear(id){var Y=X.E[id].years;if(yr!=="all")return Y[yr];var o={ex:[],ct:[],cl:[]};Object.keys(Y).forEach(function(y){["ex","ct","cl"].forEach(function(k){Y[y][k].forEach(function(v){if(o[k].indexOf(v)<0)o[k].push(v)})})});return o}
+  function cardRow(){
+    var ne=Object.keys(X.E).filter(function(i){return yr==="all"||X.E[i].years[yr]}).length;
+    var nl=Object.keys(d.lob).filter(function(i){return inYear(X.L,i)}).length,nc=Object.keys(d.cli).filter(function(i){return inYear(X.C,i)}).length;
+    function card(k,v,s){return'<div class="card"><div class="k">'+k+'</div><div class="v">'+v.toLocaleString()+'</div><div class="d">'+s+"</div></div>"}
+    var lab=yr==="all"?"in the past five years":"registered for "+yr;
+    document.getElementById("cards").innerHTML=card("Lobbying entities",ne,lab)+card("In-house lobbyists",nl,lab)+card("Clients of lobbying firms",nc,lab);
+  }
+  var K={e:"Lobbying entities",l:"In-house lobbyists",c:"Clients"};
+  document.getElementById("kinds").innerHTML=Object.keys(K).map(function(k){return'<button type="button" data-k="'+k+'">'+K[k]+"</button>"}).join("");
+  document.querySelectorAll("#kinds button").forEach(function(b){b.onclick=function(){kind=b.dataset.k;sort=null;apply()}});
+  var draw=Site.paged(document.getElementById("tb"),[document.getElementById("pg1"),document.getElementById("pg2")],50),cur=[],sort=null,dir=1;
+  var COLS={e:[["n","Entity"],["city","City"],["ex","In-house lobbyists"],["ct","Outside lobbyists"],["cl","Clients"],["hb","Hired by"]],
+            l:[["n","Lobbyist"],["k","Lobbies for"]],c:[["n","Client"],["k","Represented by"]]};
+  function rows(){
+    if(kind==="e")return Object.keys(X.E).filter(function(i){return yr==="all"||X.E[i].years[yr]}).map(function(i){var a=d.ent[i]||[""],y=entYear(i)||{ex:[],ct:[],cl:[]};
+      return{id:i,n:T(a[0]),city:T(a[2]),ex:y.ex.length,ct:y.ct.length,cl:y.cl.length,hb:ents(X.H,i).length}});
+    var src=kind==="l"?d.lob:d.cli,map=kind==="l"?X.L:X.C;
+    return Object.keys(src).filter(function(i){return inYear(map,i)}).map(function(i){var es=ents(map,i);return{id:i,n:T(src[i]),k:es.length,es:es}});
+  }
+  function render(r){
+    if(kind==="e")return'<tr><td><a href="'+Site.lobbyHref("e",r.id)+'">'+esc(r.n)+"</a></td><td>"+esc(r.city)+'</td><td class="num">'+r.ex+'</td><td class="num">'+r.ct+'</td><td class="num">'+r.cl+'</td><td class="num">'+(r.hb||"")+"</td></tr>";
+    var names=r.es.slice(0,3).map(function(e){return'<a href="'+Site.lobbyHref("e",e)+'">'+esc(T((d.ent[e]||[e])[0]))+"</a>"}).join(", ")+(r.es.length>3?" and "+(r.es.length-3)+" more":"");
+    return'<tr><td><a href="'+Site.lobbyHref(kind,r.id)+'">'+esc(r.n)+"</a></td><td>"+names+"</td></tr>";
+  }
+  function apply(){
+    history.replaceState(null,"","lobbyists.html?k="+kind+"&year="+yr);
+    document.querySelectorAll("#kinds button").forEach(function(b){b.classList.toggle("on",b.dataset.k===kind)});
+    var C=COLS[kind];
+    document.getElementById("th").innerHTML=C.map(function(c){return"<th"+(c[0]==="n"||c[0]==="city"||c[0]==="k"&&kind!=="e"?"":' class="num"')+'><button type="button" data-s="'+c[0]+'">'+c[1]+"</button></th>"}).join("");
+    document.querySelectorAll("#th button").forEach(function(b){b.classList.toggle("on",b.dataset.s===(sort||"n"));b.onclick=function(){if(sort===b.dataset.s)dir=-dir;else{sort=b.dataset.s;dir=b.dataset.s==="n"||b.dataset.s==="city"?1:-1}apply()}});
+    var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean);
+    cur=rows().filter(function(r){var h=(r.n+" "+(r.city||"")).toLowerCase();return terms.every(function(t){return h.indexOf(t)>-1})});
+    var s=sort||"n";
+    cur.sort(function(a,b){var x=a[s],y=b[s];if(typeof x==="string")return x.localeCompare(y)*dir;return((x||0)-(y||0))*dir||a.n.localeCompare(b.n)});
+    document.getElementById("cnt").textContent=cur.length.toLocaleString()+" shown";
+    draw(cur,render);cardRow();
+  }
+  document.getElementById("q").oninput=apply;
+  document.getElementById("yr").onchange=function(){yr=this.value;apply()};
+  document.getElementById("dcsv").onclick=function(){
+    var head=COLS[kind].map(function(c){return c[1]}),out=cur.map(function(r){return kind==="e"?[r.n,r.city,r.ex,r.ct,r.cl,r.hb]:[r.n,r.es.map(function(e){return T((d.ent[e]||[e])[0])}).join("; ")]});
+    Site.saveFile("illinois-lobbying-"+kind+"-"+yr+".csv",Site.csv(head,out))};
+  apply();
+})();
+</script>
+</body>
+</html>

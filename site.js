@@ -150,6 +150,37 @@
   Site.who = function (m) { return m ? (m.ch === "senate" ? "Sen. " : "Rep. ") + m.n : ""; };
   Site.badge = function (p) { return p ? '<span class="badge ' + Site.esc(p) + '">' + Site.esc(p) + "</span>" : ""; };
 
+  /* ---------- lobbying registrations (Illinois Secretary of State, via data.illinois.gov) ---------- */
+  /* -> raw file plus indexes: E[entity] = {years:{y:{ex:[lobbyist ids], ct:[contractual ids], cl:[client ids]}}},
+        L[lobbyist] = {y: [entity ids]}, C[client] = {y: [entity ids]}, H[contractual id] = {y: [entity ids that hired it]} */
+  Site.lobby = function () {
+    if (Site._lobby) return Site._lobby;
+    Site._lobby = Site.json("data/lobby/lobby.json").then(function (d) {
+      var E = {}, L = {}, C = {}, H = {};
+      function e(id, y) { var x = E[id] = E[id] || {years: {}}; return x.years[y] = x.years[y] || {ex: [], ct: [], cl: []}; }
+      function push(map, id, y, v) { var x = map[id] = map[id] || {}; (x[y] = x[y] || []).push(v); }
+      Object.keys(d.ent).forEach(function (id) { E[id] = E[id] || {years: {}}; });
+      d.ex.forEach(function (r) { e(r[1], r[0]).ex.push(r[2]); push(L, r[2], r[0], r[1]); });
+      d.ct.forEach(function (r) { e(r[1], r[0]).ct.push(r[2]); push(H, r[2], r[0], r[1]); });
+      d.cl.forEach(function (r) { e(r[1], r[0]).cl.push(r[2]); push(C, r[2], r[0], r[1]); });
+      return {d: d, E: E, L: L, C: C, H: H};
+    }).catch(function () { return null; });
+    return Site._lobby;
+  };
+  Site.title = function (s) {   /* the state's files are in capitals: "ILLINOIS CORN GROWERS" -> "Illinois Corn Growers" */
+    s = String(s || "");
+    if (s !== s.toUpperCase()) return s;
+    var small = {of: 1, and: 1, the: 1, for: 1, in: 1, on: 1, at: 1, to: 1, a: 1, an: 1, or: 1, by: 1, de: 1};
+    var keep = /^(LLC|LLP|LP|PC|PLLC|INC|II|III|IV|USA|US|NA|AFL|CIO|AFSCME|SEIU|IBEW|UAW|IEA|CTU|AARP|PAC|CEO|IL|DBA|RE|PPG|NFIB|ACLU|AT&T|CVS|BNSF|ICC|IDOT|DCFS|CMS|PSEG|ABC|NBC|CBS)$/;
+    return s.toLowerCase().split(/(\s+|-|\/|\()/).map(function (w, i) {
+      var up = w.toUpperCase();
+      if (keep.test(up.replace(/[.,]/g, ""))) return up;
+      if (i > 0 && small[w]) return w;
+      return w.replace(/^([a-z])/, function (c) { return c.toUpperCase(); }).replace(/^(mc)([a-z])/, function (m, a, b) { return "Mc" + b.toUpperCase(); }).replace(/^o'([a-z])/, function (m, c) { return "O'" + c.toUpperCase(); });
+    }).join("");
+  };
+  Site.lobbyHref = function (t, id) { return "lobby.html?t=" + t + "&id=" + encodeURIComponent(id); };
+
   /* ---------- tally graphics (same look as Open Congress) ---------- */
   Site.tallyHTML = function (c, noPills) {
     var N = function (x) { x = Number(x); return isFinite(x) ? x : 0; };
@@ -412,7 +443,7 @@
     function tab(name, text, href) { return '<div class="tab' + (active === name ? " on" : "") + '"><button type="button" data-href="' + href + '">' + text + "</button></div>"; }
     host.innerHTML = '<nav class="topnav"><a class="brand" href="index.html">' + Site.NAME + "</a>" +
       dd("votes", "Votes", "votes.html", "votes") + dd("members", "Members", "members.html", "members") +
-      tab("bills", "Bills", "bills.html") + tab("compare", "Compare", "compare.html") + tab("data", "Data", "data.html") + tab("you", "Rep. You", "you.html") + "</nav>";
+      tab("bills", "Bills", "bills.html") + tab("lobby", "Lobbyists", "lobbyists.html") + tab("compare", "Compare", "compare.html") + tab("data", "Data", "data.html") + tab("you", "Rep. You", "you.html") + "</nav>";
     host.querySelectorAll("[data-href]").forEach(function (b) { b.addEventListener("click", function () { location.href = b.dataset.href; }); });
     var tabs = host.querySelectorAll(".tab.dd");
     function closeAll() { tabs.forEach(function (t) { t.classList.remove("open"); t.firstChild.setAttribute("aria-expanded", "false"); }); }

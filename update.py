@@ -1062,6 +1062,11 @@ def main():
     for ga in gas:
         if ga in ASSEMBLIES:
             fetch_synopses(ga, status)
+    try:
+        import lobbying
+        lobbying.update_lobbying(OUT, status, http_get, log, os.environ.get("LOBBY_MOCK_DIR", ""))
+    except Exception as e:
+        log("Lobbying: update failed:", repr(e)[:200])
     finish(status, members, seen)
 
 
