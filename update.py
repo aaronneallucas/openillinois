@@ -618,6 +618,21 @@ def floor_vote(ga, v, bkey, btitle, members, match):
     return rec
 
 
+DAILY_CAP = int(os.environ.get("REQ_DAILY") or 240)     # Open States free tier: 250 requests a day
+
+
+def daily_budget(status):
+    """Requests left today (UTC), so frequent runs never pass the free tier's daily limit."""
+    global BUDGET
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    d = status.setdefault("api_day", {})
+    if d.get("date") != day:
+        d.clear()
+        d.update({"date": day, "used": 0})
+    BUDGET = max(0, min(BUDGET, DAILY_CAP - d["used"]))
+    return d
+
+
 def collect(ga, members, status):
     """Read bills changed since the saved cursor, newest changes last, until the budget runs out."""
     st = status.setdefault("ga", {}).setdefault(str(ga), {})
@@ -1049,6 +1064,8 @@ def main():
     status, members, seen = load_state()
     gas = [int(x) for x in re.split(r"[,\s]+", os.environ.get("GAS", "")) if x.strip()] or [max(ASSEMBLIES)]
     update_people(members, seen)
+    day = daily_budget(status)
+    log("Open States: %d requests allowed this run (%d used today)" % (BUDGET, day["used"]))
     for ga in gas:
         if ga not in ASSEMBLIES:
             log("Unknown General Assembly %s; add it to ASSEMBLIES first" % ga)
@@ -1078,6 +1095,7 @@ def main():
             hearings.flag(sys.modules[__name__], ga)
     except Exception as e:
         log("Hearings: update failed:", repr(e)[:300])
+    day["used"] += used
     finish(status, members, seen)
 
 

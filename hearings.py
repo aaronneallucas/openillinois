@@ -138,16 +138,18 @@ def collect(U, ga, status, budget, pause=0.3):
 
     dirty, fails = set(), 0
     try:
-        # committees and their hearing lists: every run, they are small and show new or canceled hearings
-        for ch in CHAMBERS:
+        # committees and their hearing lists (new, changed or canceled hearings): every 6 hours
+        lists_due = not st.get("lists") or st["lists"] < (now - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M") or not comms
+        for ch in (CHAMBERS if lists_due else ()):
             try:
                 comms.update(parse_committees(get("/%s/Committees" % CHAMBERS[ch]), ch))
             except StopIteration:
                 raise
             except Exception as e:
                 U.log("Hearings: could not read the %s committee list: %s" % (ch, repr(e)[:150]))
-        U.log("Hearings: %d committees; reading each committee's list of hearings" % len(comms))
-        for ci, (cid, (ch, name, code)) in enumerate(sorted(comms.items())):
+        if lists_due:
+            U.log("Hearings: %d committees; reading each committee's list of hearings" % len(comms))
+        for ci, (cid, (ch, name, code)) in enumerate(sorted(comms.items()) if lists_due else []):
             if ci and ci % 25 == 0:
                 U.log("  %d of %d committee hearing lists read (%d hearings so far)" % (ci, len(comms), len(hears)))
             try:
@@ -168,6 +170,8 @@ def collect(U, ga, status, budget, pause=0.3):
                 h.update({"cid": cid, "ch": ch, "d": r["d"] or h.get("d", ""), "loc": r["loc"] or h.get("loc", "")})
                 if r["st"] or h.get("st") in ("canceled", "changed"):
                     h["st"] = r["st"]
+        if lists_due:
+            st["lists"] = today
         # hearing details and slips: new ones, upcoming or recent ones, and a last read after a hearing has passed
         def due(h):
             if h.get("st") == "canceled" and h.get("f"):

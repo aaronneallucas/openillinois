@@ -12,9 +12,10 @@
 <h1>Bills and resolutions</h1>
 <p class="sub" id="sub"></p>
 <div class="chips" id="types"></div>
+<form id="go" class="ctl" style="margin:6px 0"><label class="small" style="margin:0" for="gon">Go to a bill</label><input id="gon" placeholder="e.g. HB 1234 or SB 50" style="width:200px;margin:0" autocomplete="off"><button type="submit">Go</button><span class="small" id="gomsg" style="margin:0"></span></form>
 <input id="q" type="search" placeholder="Search by number, title or sponsor (searches every type)">
 <div class="chips" id="stf"></div>
-<div class="ctl"><label class="small" style="margin:0">Sort <select id="sort"><option value="la">Latest action</option><option value="fa">Date filed</option><option value="n">Number</option></select></label><span class="small" id="cnt" style="margin:0"></span></div>
+<div class="ctl"><label class="small" style="margin:0">Sort <select id="sort"><option value="la">Latest action</option><option value="fa">Date filed</option><option value="n">Number (lowest first)</option><option value="nd">Number (highest first)</option></select></label><span class="small" id="cnt" style="margin:0"></span></div>
 <div id="pg1"></div>
 <ul class="blist" id="list"></ul>
 <div id="pg2"></div>
@@ -24,11 +25,12 @@
 (async function(){
   Site.nav("bills");
   var g=await Site.pickGA(),ga=g.ga,esc=Site.esc,qs=Site.qs(),ty=(qs.get("type")||"_recent").toUpperCase(),stf="all",cache={},cur=[];
-  if(ty==="_RECENT")ty="_recent";
+  if(ty==="_RECENT")ty="_recent";if(ty==="_ALL")ty="_all";
   var types={};try{types=await Site.json("data/ga/"+ga+"/billlist/_types.json")}catch(e){}
   var total=Object.keys(types).reduce(function(a,k){return a+types[k]},0);
   document.getElementById("sub").textContent=Site.gaName(ga)+" ("+g.years+") · "+total.toLocaleString()+" bills and resolutions collected.";
   function chips(){document.getElementById("types").innerHTML='<button type="button" data-t="_recent"'+(ty==="_recent"?' class="on"':"")+'>Recent activity</button>'+
+    '<button type="button" data-t="_all"'+(ty==="_all"?' class="on"':"")+'>All bills <span class="small" style="margin:0">'+total.toLocaleString()+"</span></button>"+
     Object.keys(types).map(function(t){return'<button type="button" data-t="'+t+'" title="'+esc(Site.TYPES[t]||t)+'"'+(ty===t?' class="on"':"")+">"+t+" <span class=\"small\" style=\"margin:0\">"+types[t].toLocaleString()+"</span></button>"}).join("");
     document.querySelectorAll("#types button").forEach(function(b){b.onclick=function(){ty=b.dataset.t;history.replaceState(null,"","bills.html?ga="+ga+(ty==="_recent"?"":"&type="+ty));chips();apply()}})}
   chips();
@@ -44,15 +46,26 @@
     '<div class="bm2">'+(r[3]?"Sponsor: "+(r[4]?'<a href="'+Site.memberHref(r[4],ga)+'">'+esc(r[3])+"</a>":esc(r[3]))+" · ":"")+"Filed "+Site.fmtDate(r[5])+(r[6]?" · "+Site.fmtDate(r[6])+": "+esc(r[7]):"")+(r[10]?" · "+r[10]+" floor vote"+(r[10]>1?"s":""):"")+"</div></li>"}
   async function apply(){
     var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean),data;
-    if(terms.length&&ty==="_recent"){var parts=await Promise.all(Object.keys(types).map(rows));data=[].concat.apply([],parts)}else data=await rows(ty);
+    if((terms.length&&ty==="_recent")||ty==="_all"){var parts=await Promise.all(Object.keys(types).map(rows));data=[].concat.apply([],parts)}else data=await rows(ty);
     document.querySelectorAll("#stf button").forEach(function(b){b.classList.toggle("on",b.dataset.s===stf)});
     cur=data.filter(function(r){if(stf!=="all"&&r[8]!==stf)return false;
       var hay=(r[0]+r[1]+" "+r[0]+" "+r[1]+" "+r[2]+" "+r[3]).toLowerCase();return terms.every(function(t){return hay.indexOf(t)>-1})});
     var s=document.getElementById("sort").value;
-    cur.sort(function(a,b){return s==="n"?(a[0]<b[0]?-1:a[0]>b[0]?1:a[1]-b[1]):s==="fa"?String(b[5]).localeCompare(String(a[5])):String(b[6]).localeCompare(String(a[6]))});
+    var TO=["HB","SB","HR","SR","HJR","SJR","HJRCA","SJRCA"];function tr(t){var i=TO.indexOf(t);return i<0?99:i}
+    cur.sort(function(a,b){if(s==="n"||s==="nd"){var x=tr(a[0])-tr(b[0])||(a[0]<b[0]?-1:a[0]>b[0]?1:0)||a[1]-b[1];return s==="n"?x:(tr(a[0])-tr(b[0])||(a[0]<b[0]?-1:a[0]>b[0]?1:0)||b[1]-a[1])}
+      return s==="fa"?String(b[5]).localeCompare(String(a[5])):String(b[6]).localeCompare(String(a[6]))});
     document.getElementById("cnt").textContent=cur.length.toLocaleString()+" shown"+(ty==="_recent"&&!terms.length?" (most recent activity)":"");
     draw(cur,render);
   }
+  /* go straight to a bill: "HB 1234", "hb1234", "SB50"; a bare number goes to the House or Senate bill if only one exists */
+  document.getElementById("go").onsubmit=async function(e){e.preventDefault();
+    var v=document.getElementById("gon").value.trim().toUpperCase().replace(/[\s.\-]+/g,""),m=v.match(/^([A-Z]*)0*(\d+)$/),msg=document.getElementById("gomsg");
+    if(!m){msg.textContent="Type a bill number such as HB 1234.";return}
+    var cands=m[1]?[m[1]]:["HB","SB"],hit=[];
+    for(const t of cands){if(!types[t])continue;var r=await rows(t);if(r.some(function(x){return x[1]===+m[2]}))hit.push(t)}
+    if(hit.length===1){location.href=Site.billHref(ga,hit[0]+m[2]);return}
+    if(hit.length>1){msg.innerHTML="Did you mean "+hit.map(function(t){return'<a href="'+Site.billHref(ga,t+m[2])+'">'+t+" "+m[2]+"</a>"}).join(" or ")+"?";return}
+    msg.textContent=(m[1]?m[1]+" ":"")+m[2]+" isn\u2019t in the "+Site.gaName(ga)+"."};
   var tm;document.getElementById("q").oninput=function(){clearTimeout(tm);tm=setTimeout(apply,200)};
   document.getElementById("sort").onchange=apply;
   document.getElementById("dcsv").onclick=function(){Site.saveFile("illinois-bills-"+ga+".csv",Site.csv(["Bill","Title","Chief sponsor","Filed","Latest action date","Latest action","Status","Public Act"],

@@ -29,7 +29,10 @@
   var idx=[];try{idx=await Site.json("data/ga/"+ga+"/"+ch+"/index.json")}catch(e){}
   document.getElementById("sub").textContent=Site.gaName(ga)+" ("+g.years+") · "+idx.length.toLocaleString()+" floor roll calls, newest first.";
   var draw=Site.paged(document.getElementById("list"),[document.getElementById("pg1"),document.getElementById("pg2")],50);
-  var F=[["all","All"],["pass","Passed"],["fail","Failed"],["close","Close (margin under 10)"],["split","Party-line"]];
+  /* party-line: each party cast at least 5 Yes/No votes, at least 90% of each party's Yes/No votes went one way, and the parties went opposite ways */
+  function partyLine(v){var d=v.dY+v.dN,r=v.rY+v.rN;if(d<5||r<5)return false;
+    var dy=v.dY/d,ry=v.rY/r;return(dy>=0.9&&ry<=0.1)||(dy<=0.1&&ry>=0.9)}
+  var F=[["all","All"],["pass","Passed"],["fail","Failed"],["close","Close (margin under 10)"],["split","Party-line (90% of each party opposed)"]];
   var cur=[];
   function apply(){
     var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -38,7 +41,7 @@
       if(flt==="pass"&&!(rp&&rp.c==="y"))return false;
       if(flt==="fail"&&!(rp&&rp.c==="n"))return false;
       if(flt==="close"&&Math.abs(v.yes-v.no)>=10)return false;
-      if(flt==="split"){var dm=v.dY>v.dN?"Y":"N",rm=v.rY>v.rN?"Y":"N";if(dm===rm||Math.min(v.dY,v.dN)>2||Math.min(v.rY,v.rN)>2)return false}
+      if(flt==="split"&&!partyLine(v))return false;
       var hay=(v.b+" "+Site.billLabel(v.b)+" "+(v.t||"")+" "+(v.m||"")).toLowerCase();
       return terms.every(function(t){return hay.indexOf(t)>-1});});
     document.querySelectorAll("#f button").forEach(function(b){b.classList.toggle("on",b.dataset.f===flt)});

@@ -107,7 +107,8 @@ var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present
   var sim=mine?Site.similar(MX.members,mine,ME.id):[];
   sim.sort(function(a,b){return b.pct-a.pct});
   function sl2(arr){return arr.map(function(x){var m=D.byId[x.id]||{n:x.id};return'<li><a href="'+Site.memberHref(x.id,ga)+'">'+esc(m.n)+"</a> "+Site.badge(m.p)+' <span class="bd">District '+esc(m.d||"")+"</span> — <b>"+x.pct.toFixed(1)+"%</b> alike <span class=\"bd\">("+x.same+" of "+x.common+")</span></li>"}).join("")||'<li class="small">Not enough votes in common yet.</li>'}
-  document.getElementById("simh").textContent="Share of roll calls, among those where both cast Yes or No, on which the two voted the same way.";
+  document.getElementById("simh").innerHTML="Share of roll calls, among those where both cast Yes or No, on which the two voted the same way. "+
+    '<a href="relationships.html?chamber='+ch+"&ga="+ga+"&a="+encodeURIComponent(pid)+'">See this member on the voting map, or compare them with anyone →</a>';
   document.getElementById("simtop").innerHTML=sl2(sim.slice(0,10));document.getElementById("simlow").innerHTML=sl2(sim.slice(-10).reverse());
 })();
 </script>

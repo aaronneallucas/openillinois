@@ -165,7 +165,7 @@ a.chip.pa{background:#fff6d6;border-color:#e6c75a}
 #tip .nm{font-size:19px;font-weight:700;line-height:1.2;padding-bottom:7px}
 #tip .pr{display:flex;justify-content:space-between;gap:16px;padding:5px 0;border-top:1px solid #d9d9d9}
 #tip .k{color:var(--muted)}
-#tip .vy{color:var(--yes);font-weight:700}#tip .vn{color:var(--no);font-weight:700}
+#tip .vy{color:var(--yes);font-weight:700}#tip .vn{color:var(--no);font-weight:700}#tip .vo{color:#1d1d1b;font-weight:700}
 .st{display:inline-block;font-size:11px;font-weight:700;padding:1px 8px;border-radius:9px;white-space:nowrap;color:#fff;background:#8a8a8a}
 .st.law{background:#1e8e4e}.st.passed{background:#2f6fb5}.st.passed1{background:#6b8fc4}.st.vetoed{background:#c62828}.st.adopted{background:#5a9a3a}.st.introduced{background:#b5b5ad}
 .photo{width:96px;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--line);float:right;margin:0 0 10px 16px}
@@ -174,7 +174,8 @@ a.chip.pa{background:#fff6d6;border-color:#e6c75a}
 .acts .ad{color:var(--muted);white-space:nowrap}.acts .ac{font-weight:700;color:var(--muted)}
 .acts li.pa{background:#e9f7ee}
 .syh{font-size:14px;margin:14px 0 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.syh:first-child{margin-top:0}
-.sumtext p{margin:0 0 .6em;max-width:860px;line-height:1.5}
+.sumtext p{margin:0 0 .6em;max-width:none;line-height:1.5}
+.seemore{border:0;background:none;padding:0;color:var(--fg);text-decoration:underline;cursor:pointer;font:inherit;font-weight:600}
 .lb{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:9px;background:#7a3fa0;color:#fff;text-decoration:none;white-space:nowrap;margin-left:4px}
 .lb.maybe{background:#fff;color:#7a3fa0;box-shadow:inset 0 0 0 1px #7a3fa0}.lb.org{background:#e9ddf2;color:#4b2363}
 .lb:hover{text-decoration:underline}

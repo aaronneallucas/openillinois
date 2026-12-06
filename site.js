@@ -108,7 +108,16 @@
     });
     return out;
   };
-  Site.synText = function (t) { return String(t || "").split(/\n+/).map(function (p) { return "<p>" + Site.esc(p) + "</p>"; }).join(""); };
+  /* a synopsis is one paragraph; the line breaks in ilga.gov's files are only wrapping. Long ones get a "See more" button. */
+  Site.synText = function (t, limit) {
+    t = String(t || "").replace(/\s*\n\s*/g, " ").replace(/\s{2,}/g, " ").trim();
+    limit = limit || 650;
+    if (t.length <= limit + 150) return '<p class="syn">' + Site.esc(t) + "</p>";
+    var cut = t.lastIndexOf(". ", limit);
+    if (cut < limit * 0.6) cut = t.lastIndexOf(" ", limit);
+    return '<p class="syn">' + Site.esc(t.slice(0, cut + 1)) + '<span class="synmore" hidden> ' + Site.esc(t.slice(cut + 1).trim()) + "</span>" +
+      ' <button type="button" class="seemore" onclick="var m=this.previousElementSibling,o=m.hidden;m.hidden=!o;this.textContent=o?\'See less\':\'See more\'">See more</button></p>';
+  };
   Site.amendStatus = function (a) {
     return a.status === "adopted" ? '<span class="st law">Adopted' + (a.date ? " " + Site.fmtDate(a.date) : "") + "</span>" :
       a.status === "tabled" ? '<span class="st introduced">Tabled or withdrawn</span>' : '<span class="st introduced">Not adopted</span>';
@@ -457,6 +466,10 @@
       var cur = a.assemblies.filter(function (x) { return x.ga === a.latest; })[0] || a.assemblies[0];
       var h = '<div class="menu"><div class="mh">' + Site.gaName(cur.ga) + " (current)</div>";
       ["house", "senate"].forEach(function (ch) { h += '<a href="' + page + "?chamber=" + ch + "&ga=" + cur.ga + '">' + Site.chamberName(ch) + " " + label + "</a>"; });
+      if (page === "members.html") {
+        h += '<div class="mh">Voting relationships</div>';
+        ["house", "senate"].forEach(function (ch) { h += '<a href="relationships.html?chamber=' + ch + "&ga=" + cur.ga + '">' + Site.chamberName(ch) + " voting map</a>"; });
+      }
       var prev = a.assemblies.filter(function (x) { return x.ga !== cur.ga; });
       if (prev.length) {
         h += '<div class="mh">Earlier General Assemblies</div>';

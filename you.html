@@ -15,6 +15,7 @@
 <div id="main" style="display:none">
   <div class="chips" id="chs"></div>
   <div class="cards" id="cards"></div>
+  <p class="small" id="ymap"></p>
   <div class="two">
     <div><h2 class="cy">Legislators most like you</h2><ul class="blist" id="top"></ul></div>
     <div><h2 class="cn">Legislators least like you</h2><ul class="blist" id="low"></ul></div>
@@ -39,6 +40,7 @@
   document.getElementById("chs").innerHTML=["house","senate"].map(function(c){return'<a class="chip'+(c===ch?' role':'')+'" href="you.html?chamber='+c+'">Compare me with the '+Site.chamberName(c)+"</a>"}).join("");
   var D=await Site.directory(ga),MX={votes:[],members:{}},idx=[];
   try{MX=await Site.json("data/ga/"+ga+"/"+ch+"/matrix.json");idx=await Site.json("data/ga/"+ga+"/"+ch+"/index.json")}catch(e){}
+  document.getElementById("ymap").innerHTML='<a href="relationships.html?chamber='+ch+'&you=1">See yourself on the '+Site.chamberName(ch)+' voting map →</a> (needs at least 10 Yes/No picks)';
   function profile(){
     var vec=Site.you.vec(MX,ga,ch),n=Site.you.count(ga,ch);
     var sims=Site.similar(MX.members,vec,null).filter(function(x){return D.byId[x.id]});
