@@ -23,6 +23,7 @@ Environment
   RUN_LIMIT_MIN       stop starting new requests after this many minutes (default 50)
   PEOPLE_DIR          optional local copy of openstates/people/data/il (instead of downloading from GitHub)
   SYN_BUDGET          max bill status files read from ilga.gov for synopses this run (default 3000; 0 skips)
+  HEAR_BUDGET         max ilga.gov page requests for committee hearings and witness slips this run (default 1500; 0 skips)
   OS_MOCK_DIR         testing only: read API responses from JSON files in this folder instead of the web
 """
 import csv, io, json, os, re, ssl, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request
@@ -1067,6 +1068,16 @@ def main():
         lobbying.update_lobbying(OUT, status, http_get, log, os.environ.get("LOBBY_MOCK_DIR", ""))
     except Exception as e:
         log("Lobbying: update failed:", repr(e)[:200])
+    try:
+        import hearings
+        budget = int(os.environ.get("HEAR_BUDGET") or 1500)
+        for ga in gas:
+            if ga == max(ASSEMBLIES) and budget > 0:        # ilga.gov lists hearings for the current General Assembly
+                hearings.collect(sys.modules[__name__], ga, status, budget)
+        for ga in sorted(ASSEMBLIES):
+            hearings.flag(sys.modules[__name__], ga)
+    except Exception as e:
+        log("Hearings: update failed:", repr(e)[:300])
     finish(status, members, seen)
 
 

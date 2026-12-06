@@ -22,6 +22,8 @@ The whole site is fewer than 100 files, so it fits in one GitHub web upload. In 
 
 **Synopses** come from the bill status files on ilga.gov, one file per bill. Each run reads up to 3,000, so the first pass through the 104th's 13,249 bills takes about a day of scheduled runs. To do it all at once, run the workflow by hand with `syn_budget` set to `15000` and `max_minutes` set to `330`. After that, a bill's synopses are read again only when it has a new action. The Data page shows how many are left.
 
+**Hearings and witness slips** are read from ilga.gov's hearing pages, up to 1,500 pages per run, so the first pass through the 104th takes a few days of scheduled runs (or one long manual run with `hear_budget` set to `30000` and `max_minutes` set to `330`). After that, only upcoming and recent hearings are read again.
+
 If the log shows `rate limited (429)`, lower `REQ_BUDGET` in `.github/workflows/update.yml` or run the workflow less often.
 
 ## Files
@@ -36,6 +38,7 @@ If the log shows `rate limited (429)`, lower `REQ_BUDGET` in `.github/workflows/
 | `votes.html`, `vote.html` | Vote lists and individual vote pages with the district map. |
 | `members.html`, `member.html` | Member rankings and individual member pages. |
 | `bills.html`, `bill.html` | Bill lists by type and status, and individual bill pages with sponsors, floor votes and actions. |
+| `hearings.py`, `hearings.html`, `hearing.html` | Committee hearings and witness slips read from the hearing pages on ilga.gov, with witnesses matched to registered lobbyists. |
 | `lobbying.py`, `lobbyists.html`, `lobby.html` | The Lobbyists tab: registrations from the Illinois Secretary of State on data.illinois.gov, refreshed once a day by `update.py`. |
 | `you.html`, `compare.html`, `data.html` | The Rep. You, Compare and Data pages. |
 | `tests/make_mock.py` | Makes fake Open States data so you can test without an API key. |

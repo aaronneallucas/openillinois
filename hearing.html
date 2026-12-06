@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hearing</title>
+<link rel="stylesheet" href="site.css">
+<style>
+body{max-width:1300px}
+.items .row2{display:grid;grid-template-columns:150px 1fr 220px 190px;gap:10px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.items .row2:hover{background:#f6f6f1}.items .row2.on{background:#efefe8}
+.items .cnts span{margin-right:8px;font-size:13px}
+@media(max-width:800px){.items .row2{grid-template-columns:1fr}}
+.slipbox{padding:12px 10px 18px;border-bottom:2px solid var(--line)}
+.slipbox .tbl td{font-size:13px}
+</style>
+</head>
+<body>
+<div id="nav"></div>
+<p class="small" style="margin-bottom:0"><a id="back" href="hearings.html">&larr; All hearings</a></p>
+<h1 id="h">Hearing</h1>
+<p class="sub" id="sub"></p>
+<div class="panel" id="info"></div>
+<div class="panel"><h2>Bills posted to this hearing</h2><p class="small">Select a bill to see its witness slips.</p><div class="items" id="items"></div></div>
+<script src="site.js"></script>
+<script>
+var esc=Site.esc,GA,H,F,SL;
+(async function(){
+  Site.nav("hearings");
+  var g=await Site.pickGA();GA=g.ga;
+  var I=await Site.hearings(GA),id=Site.qs().get("id");
+  H=I&&I.hearings.filter(function(h){return h.id===id})[0];
+  if(!H){document.getElementById("h").textContent="Hearing not found";return}
+  var c=I.committees[H.cid]||[H.ch,"Committee"],name=Site.chamberName(c[0])+" "+c[1];
+  document.title=name+" hearing — "+Site.NAME;
+  document.getElementById("back").href="hearings.html?ga="+GA+"&committee="+H.cid;
+  document.getElementById("h").innerHTML=esc(name)+" hearing"+(H.st==="canceled"?' <span class="st vetoed">Canceled</span>':H.st==="changed"?' <span class="st passed1">Changed</span>':"");
+  document.getElementById("sub").textContent=(H.d?Site.fmtDate(H.d)+", "+new Date(H.d).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}):"")+(H.loc?" · "+H.loc:"");
+  var rows=[["Chair",H.chair],["Vice-chair",H.vice],[H.ch==="house"?"Republican spokesperson":"Minority spokesperson",H.spokes],["Posted",H.posted?Site.fmtDate(H.posted):""],["Subject matter",H.sub],["Note",H.note]];
+  document.getElementById("info").innerHTML='<dl class="cnt">'+rows.filter(function(r){return r[1]}).map(function(r){return"<dt>"+r[0]+"</dt><dd>"+esc(r[1])+"</dd>"}).join("")+
+    '<dt>On ilga.gov</dt><dd><a href="https://www.ilga.gov/'+(H.ch==="senate"?"Senate":"House")+"/hearings/details/"+H.cid+"/"+H.id+'" target="_blank" rel="noopener">Hearing details</a></dd></dl>'+
+    (H.f?"":'<p class="small">This hearing hasn’t been read from ilga.gov yet.</p>');
+  F=(await Site.slipFlags(GA))||{};
+  var bills={};
+  for(const it of H.items||[]){if(!bills[it.b])bills[it.b]=await Site.bill(GA,it.b)}
+  document.getElementById("items").innerHTML=(H.items||[]).map(function(it,i){
+    var b=bills[it.b],fl=F[H.id+"-"+it.doc]||{},nl=0;Object.keys(fl).forEach(function(p){Object.keys(fl[p]).forEach(function(k){if(fl[p][k][0])nl++})});
+    return'<div class="row2" data-i="'+i+'" tabindex="0"><div><a href="'+Site.billHref(GA,it.b)+'"><b>'+esc(Site.billLabel(it.b))+"</b></a>"+(it.a?" "+esc(it.a):"")+"</div>"+
+      '<div class="small" style="margin:0">'+esc(b?Site.clip(b.t,90):"")+"</div>"+
+      "<div>"+(it.vm?esc(it.vm)+": <b>"+esc(it.r||"")+"</b> "+esc(it.t||""):'<span class="small">No committee vote</span>')+"</div>"+
+      '<div class="cnts">'+(it.n?'<span class="cy">'+it.n[0]+' for</span><span class="cn">'+it.n[1]+' against</span>'+(it.n[2]?'<span class="cg">'+it.n[2]+" none</span>":"")+(nl?'<span class="lb">'+nl+" lobbyist"+(nl>1?"s":"")+"</span>":""):'<span class="small">—</span>')+"</div></div>"+
+      '<div class="slipbox" id="sb'+i+'" style="display:none"></div>'}).join("")||'<p class="small">No bills were posted to this hearing.</p>';
+  document.querySelectorAll(".row2").forEach(function(r){r.onclick=function(e){if(e.target.closest("a"))return;toggle(+r.dataset.i)};r.onkeydown=function(e){if(e.key==="Enter")toggle(+r.dataset.i)}});
+  var only=(H.items||[]).length===1;if(only)toggle(0);
+})();
+async function toggle(i){
+  var box=document.getElementById("sb"+i),row=document.querySelector('.row2[data-i="'+i+'"]');
+  if(box.style.display!=="none"){box.style.display="none";row.classList.remove("on");return}
+  box.style.display="";row.classList.add("on");box.innerHTML='<p class="small">Loading witness slips…</p>';
+  SL=SL||await Site.slips(GA,H.id);
+  var it=H.items[i],s=(SL||{})[H.id+"-"+it.doc],fl=F[H.id+"-"+it.doc]||{},pos="p",lo=false;
+  if(!s){box.innerHTML='<p class="small">No witness slips collected for this item.</p>';return}
+  function draw(){
+    var terms=(box.querySelector("input[type=search]")||{value:""}).value.toLowerCase().split(/\s+/).filter(Boolean);
+    var list=s[pos].map(function(r,k){return{r:r,f:(fl[pos]||{})[k]}}).filter(function(x){if(lo&&!x.f)return false;var h=x.r.join(" ").toLowerCase();return terms.every(function(t){return h.indexOf(t)>-1})});
+    list.sort(function(a,b){return(b.f?b.f[1]+(b.f[0]?3:0):-1)-(a.f?a.f[1]+(a.f[0]?3:0):-1)});
+    box.querySelector("tbody").innerHTML=list.slice(0,500).map(function(x){var r=x.r;return"<tr><td>"+esc(r[0])+Site.slipBadge(x.f)+"</td><td>"+esc(r[1])+"</td><td>"+esc(r[2])+"</td><td>"+esc(r[3])+"</td></tr>"}).join("")||'<tr><td colspan="4" class="small">None.</td></tr>';
+    box.querySelector(".more").textContent=list.length>500?"Showing 500 of "+list.length.toLocaleString()+"; search to narrow the list.":list.length.toLocaleString()+" shown";
+    box.querySelectorAll(".pt2 button").forEach(function(b){b.classList.toggle("on",b.dataset.p===pos)});
+  }
+  box.innerHTML='<div class="chips pt2">'+["p","o","n"].map(function(p){return'<button type="button" data-p="'+p+'">'+Site.POS[p][0]+" ("+s[p].length.toLocaleString()+")</button>"}).join("")+"</div>"+
+    '<div class="ctl" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0"><input type="search" placeholder="Search names and organizations" style="max-width:360px;margin:0"><label class="small" style="margin:0"><input type="checkbox" class="lo"> Lobbyists and lobbying entities only</label><span class="small more" style="margin:0"></span></div>'+
+    '<div class="tblwrap"><table class="tbl"><thead><tr><th>Name</th><th>Firm, business or agency</th><th>Representing</th><th>Testimony</th></tr></thead><tbody></tbody></table></div>';
+  box.querySelectorAll(".pt2 button").forEach(function(b){b.onclick=function(){pos=b.dataset.p;draw()}});
+  box.querySelector("input[type=search]").oninput=draw;box.querySelector(".lo").onchange=function(){lo=this.checked;draw()};
+  draw();
+}
+</script>
+</body>
+</html>

@@ -18,6 +18,7 @@
   <div class="panel"><h2>Sponsors</h2><div id="sp"></div></div>
   <div class="panel"><h2>Floor votes</h2><div id="votes"></div></div>
 </div>
+<div class="panel" id="hear" style="display:none"><h2>Committee hearings</h2><ul class="blist" id="hl"></ul></div>
 <div class="panel"><h2>Actions</h2><ul class="acts" id="acts"></ul></div>
 <script src="site.js"></script>
 <script>
@@ -54,6 +55,14 @@
   document.getElementById("votes").innerHTML=vs.length?'<ul class="blist">'+vs.map(function(v){var rp=Site.resultPill(v.r);
     return'<li><a href="'+Site.voteHref(ga,v.id)+'"><b>'+Site.chamberName(v.ch)+"</b> — "+esc(v.m||"Vote")+"</a> "+(rp?'<span class="'+(rp.c==="y"?"cy":"cn")+'"><b>'+rp.text+"</b></span>":"")+
       '<div class="small" style="margin:2px 0 0">'+Site.fmtDate(v.date)+' · <span class="cy">Yes '+v.yes+'</span> · <span class="cn">No '+v.no+"</span></div></li>"}).join("")+"</ul>":'<p class="small">No floor roll calls on this bill.</p>';
+  var HI=await Site.hearings(ga),HF=(await Site.slipFlags(ga))||{};
+  if(HI){var hs=[];HI.hearings.forEach(function(h){(h.items||[]).forEach(function(it){if(it.b===key)hs.push({h:h,it:it})})});
+    if(hs.length){document.getElementById("hear").style.display="";
+      document.getElementById("hl").innerHTML=hs.map(function(x){var h=x.h,it=x.it,c=HI.committees[h.cid]||[h.ch,""],fl=HF[h.id+"-"+it.doc]||{},nl=0;
+        Object.keys(fl).forEach(function(p){Object.keys(fl[p]).forEach(function(k){if(fl[p][k][0])nl++})});
+        return'<li><a href="'+Site.hearingHref(ga,h.id)+'"><b>'+esc(Site.chamberName(c[0])+" "+c[1])+"</b></a>"+(it.a?" \u2014 "+esc(it.a):"")+(h.st==="canceled"?' <span class="st vetoed">Canceled</span>':"")+
+          '<div class="small" style="margin:2px 0 0">'+Site.fmtDate(h.d)+(it.vm?" \u00b7 "+esc(it.vm)+": "+esc(it.r)+" "+esc(it.t):"")+
+          (it.n?' \u00b7 witness slips: <span class="cy">'+it.n[0]+' for</span>, <span class="cn">'+it.n[1]+" against</span>"+(it.n[2]?", "+it.n[2]+" no position":"")+(nl?' <span class="lb">'+nl+" lobbyist"+(nl>1?"s":"")+"</span>":""):"")+"</div></li>"}).join("")}}
   var CH={H:"House",S:"Senate",G:"Gov."};
   document.getElementById("acts").innerHTML=(b.ac||[]).slice().reverse().map(function(a){
     return'<li class="'+(/Public Act/i.test(a[2])?"pa":"")+'"><span class="ad">'+Site.fmtDate(a[0])+'</span><span class="ac" title="'+(CH[a[1]]||"")+'">'+esc(a[1]||"")+"</span><span>"+esc(a[2])+"</span></li>"}).join("")||'<li class="small">No actions recorded.</li>';

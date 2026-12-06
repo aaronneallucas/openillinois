@@ -14,6 +14,9 @@ on:
       syn_budget:
         description: "Max bill status files read from ilga.gov for synopses (0 skips)"
         default: "3000"
+      hear_budget:
+        description: "Max ilga.gov pages read for committee hearings and witness slips (0 skips)"
+        default: "1500"
       max_minutes:
         description: "Stop starting new requests after this many minutes (up to 330 for one long catch-up run)"
         default: "50"
@@ -47,6 +50,7 @@ jobs:
           GAS: ${{ inputs.gas }}
           FULL_REFRESH: ${{ inputs.full_refresh && '1' || '' }}
           SYN_BUDGET: ${{ inputs.syn_budget || '3000' }}
+          HEAR_BUDGET: ${{ inputs.hear_budget || '1500' }}
           RUN_LIMIT_MIN: ${{ inputs.max_minutes || '50' }}
         run: python update.py
       - name: Commit changes

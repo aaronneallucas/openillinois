@@ -150,6 +150,29 @@
   Site.who = function (m) { return m ? (m.ch === "senate" ? "Sen. " : "Rep. ") + m.n : ""; };
   Site.badge = function (p) { return p ? '<span class="badge ' + Site.esc(p) + '">' + Site.esc(p) + "</span>" : ""; };
 
+  /* ---------- committee hearings and witness slips (ilga.gov) ---------- */
+  var HC = {};
+  function once(k, f) { if (!HC[k]) HC[k] = f().catch(function () { return null; }); return HC[k]; }
+  Site.hearings = function (ga) { return once("h" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/index.json"); }); };
+  Site.slipFlags = function (ga) { return once("f" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/flags.json"); }); };
+  Site.byLobby = function (ga) { return once("b" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/by_lobby.json"); }); };
+  Site.slips = function (ga, hid) {
+    var k = ("0" + (parseInt(hid, 10) % 32)).slice(-2);
+    return once("s" + ga + k, function () { return Site.json("data/ga/" + ga + "/hearings/slips-" + k + ".json"); });
+  };
+  Site.hearingHref = function (ga, id) { return "hearing.html?ga=" + ga + "&id=" + encodeURIComponent(id); };
+  Site.POS = {p: ["Proponent", "cy"], o: ["Opponent", "cn"], n: ["No position", "cg"]};
+  /* flag = [lobbyist id, level (2 = name and organization match, 1 = name only, 0 = organization only), entity id ("c..." = client)] */
+  Site.slipBadge = function (f) {
+    if (!f) return "";
+    var h = "";
+    if (f[0]) h += '<a class="lb' + (f[1] === 2 ? "" : " maybe") + '" href="' + Site.lobbyHref("l", f[0]) + '" title="' +
+      (f[1] === 2 ? "Same name as a registered lobbyist, and the organization matches one they lobby for" : "Same name as a registered lobbyist; may be a different person") + '">' + (f[1] === 2 ? "Registered lobbyist" : "Lobbyist name match") + "</a>";
+    if (f[2]) h += ' <a class="lb org" href="' + (f[2].charAt(0) === "c" ? Site.lobbyHref("c", f[2].slice(1)) : Site.lobbyHref("e", f[2])) + '" title="The firm or organization named is in the lobbying registrations">' +
+      (f[2].charAt(0) === "c" ? "Lobbying client" : "Lobbying entity") + "</a>";
+    return h;
+  };
+
   /* ---------- lobbying registrations (Illinois Secretary of State, via data.illinois.gov) ---------- */
   /* -> raw file plus indexes: E[entity] = {years:{y:{ex:[lobbyist ids], ct:[contractual ids], cl:[client ids]}}},
         L[lobbyist] = {y: [entity ids]}, C[client] = {y: [entity ids]}, H[contractual id] = {y: [entity ids that hired it]} */
@@ -443,7 +466,7 @@
     function tab(name, text, href) { return '<div class="tab' + (active === name ? " on" : "") + '"><button type="button" data-href="' + href + '">' + text + "</button></div>"; }
     host.innerHTML = '<nav class="topnav"><a class="brand" href="index.html">' + Site.NAME + "</a>" +
       dd("votes", "Votes", "votes.html", "votes") + dd("members", "Members", "members.html", "members") +
-      tab("bills", "Bills", "bills.html") + tab("lobby", "Lobbyists", "lobbyists.html") + tab("compare", "Compare", "compare.html") + tab("data", "Data", "data.html") + tab("you", "Rep. You", "you.html") + "</nav>";
+      tab("bills", "Bills", "bills.html") + tab("hearings", "Hearings", "hearings.html") + tab("lobby", "Lobbyists", "lobbyists.html") + tab("compare", "Compare", "compare.html") + tab("data", "Data", "data.html") + tab("you", "Rep. You", "you.html") + "</nav>";
     host.querySelectorAll("[data-href]").forEach(function (b) { b.addEventListener("click", function () { location.href = b.dataset.href; }); });
     var tabs = host.querySelectorAll(".tab.dd");
     function closeAll() { tabs.forEach(function (t) { t.classList.remove("open"); t.firstChild.setAttribute("aria-expanded", "false"); }); }
