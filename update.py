@@ -1147,7 +1147,11 @@ def main():
         spath = os.path.join(OUT, "ga", str(ga), "ilga", "state.json")
         st = load(spath, {}) or {}
         try:
-            n = ilga.read_bills(sys.modules[__name__], ga, members, st, ILGA_BUDGET, deadline, log)
+            # bills get at most 55% of the requests and time while roll calls are still waiting, so both move forward;
+            # whatever bills leave unused goes to roll calls
+            share = 0.55 if st.get("votes_done") is not True else 1.0
+            bill_deadline = time.time() + (deadline - time.time()) * share
+            n = ilga.read_bills(sys.modules[__name__], ga, members, st, int(ILGA_BUDGET * share), bill_deadline, log)
             ilga.read_votes(sys.modules[__name__], ga, members, st, ILGA_BUDGET - n, deadline, log)
         except Exception as e:
             log("ilga.gov: update failed:", repr(e)[:300])
