@@ -209,11 +209,16 @@ def collect(U, ga, status, budget, pause=0.3):
             if det.get("st"):
                 h["st"] = det["st"]
             k, sf = slips_file(h["id"])
+            past = (h.get("d") or "9") < (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
             complete = True
             for it in det["items"]:
                 o = old.get((it["doc"], it["vid"])) or {}
                 it["n"] = o.get("n")
                 key = "%s-%s" % (h["id"], it["doc"])
+                # a hearing that has passed keeps the slips already read (so a hearing with hundreds of bills is
+                # read across several updates instead of starting over each time)
+                if past and o.get("n") is not None and key in sf:
+                    continue
                 if True:
                     try:
                         sl = parse_slips(get("/%s/hearings/Results?CommitteeId=%s&HearingId=%s&CClerkVoteId=%s&LegislationDocumentId=%s&LegislationId=%s&View=Bill"
@@ -229,7 +234,12 @@ def collect(U, ga, status, budget, pause=0.3):
                     except Exception:
                         complete = False
             h["items"] = det["items"]
+            # a slip page that keeps failing does not hold the hearing open for good: done after three tries
+            h["tries"] = 0 if complete else h.get("tries", 0) + 1
+            if not complete and h["tries"] >= 3:
+                complete = True
             if complete:
+                h.pop("tries", None)
                 h["f"] = today
                 if (h.get("d") or "9") < (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M"):
                     h["fin"] = True

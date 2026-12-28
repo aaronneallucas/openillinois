@@ -24,7 +24,9 @@ from datetime import datetime, timezone
 
 BASE = "https://www.ilga.gov"
 PAUSE = float(os.environ.get("ILGA_PAUSE") or 0.2)
-VERSION = 2          # raise to make the next runs read every bill status file again
+VERSION = 3          # raise to make the next runs read every bill status file again
+# the status files' names shorten some types; the site (and ilga.gov's own pages) use the long ones
+FTP_TYPE = {"HJ": "HJR", "SJ": "SJR", "HC": "HJRCA", "SC": "SJRCA", "JS": "JSR"}
 STORE = "votes_ilga"
 CODES = {"Y", "N", "P", "NV", "E", "A"}
 RESULT_WORDS = {"PASSED", "LOST", "FAILED", "CONCURRED", "NON-CONCURRED", "ADOPTED", "NOT ADOPTED", "RECEDED", "OVERRIDDEN",
@@ -236,6 +238,19 @@ def read_bills(U, ga, members, st, budget, deadline, log):
     except Exception as e:
         log("ilga.gov: could not read the bill status folder: %s" % repr(e)[:150])
         return used
+    if st.get("ver") == 2:
+        # version 2 filed joint resolutions under the status files' short types (SJ66 instead of SJR66): drop those
+        # records and read their files again under the site's types
+        for f in [f for f in st.get("mt", {}) if re.match(r"^\d+00(%s)\d" % "|".join(FTP_TYPE), f)]:
+            del st["mt"][f]
+        for d in (st.get("leg", {}), st.get("vh", {}), st.get("pdf", {})):
+            for k in [k for k in d if re.match(r"^(%s)\d" % "|".join(FTP_TYPE), k)]:
+                del d[k]
+        bdir = os.path.join(U.OUT, "ga", str(ga), "bills")
+        for f in os.listdir(bdir) if os.path.isdir(bdir) else []:
+            if re.match(r"^(%s)-\d+\.json$" % "|".join(FTP_TYPE), f):
+                os.remove(os.path.join(bdir, f))
+        st["ver"] = VERSION
     if st.get("ver") != VERSION:           # the way bill files are read changed: read them all again
         st["mt"], st["ver"] = {}, VERSION
     mt = st.setdefault("mt", {})
@@ -257,6 +272,7 @@ def read_bills(U, ga, members, st, budget, deadline, log):
             mt[f] = listing[f]
             continue
         ty, num = m.group(1).upper(), int(m.group(2))
+        ty = FTP_TYPE.get(ty, ty)
         try:
             time.sleep(PAUSE)
             raw = U.http_get(BASE + "/ftp/legislation/%d/BillStatus/XML/%s" % (ga, f), tries=2, timeout=40, quiet=True)
@@ -394,7 +410,9 @@ def read_votes(U, ga, members, st, budget, deadline, log):
         k = len(floor_tallies(rec.get("ac") or []))
         if k and vh.get(key, -1) < k:
             todo.append((max((x[0] for x in rec.get("ac") or []), default=""), key, ty, n, rec, k))
-    todo.sort(reverse=True)                     # most recent activity first
+    vfail = st.setdefault("vfail", {})
+    # most recent activity first; bills whose pages failed in earlier updates go last, so they cannot block the rest
+    todo.sort(key=lambda t: (-vfail.get(t[1], 0), t[0]), reverse=True)
     st["vote_bills_left"] = len(todo)
     if not todo:
         st["votes_done"] = True
@@ -421,10 +439,12 @@ def read_votes(U, ga, members, st, budget, deadline, log):
         except Exception as e:
             used += 1
             fails += 1
+            vfail[key] = vfail.get(key, 0) + 1
             if fails >= 6:
-                log("ilga.gov: stopping vote reads after 6 failures in a row (%s)" % repr(e)[:150])
+                log("ilga.gov: stopping vote reads after 6 failures in a row (%s; last %s)" % (repr(e)[:150], key))
                 break
             continue
+        vfail.pop(key, None)
         hrefs = [h for h in re.findall(r'href="([^"]*votehistory/[^"]+\.pdf)"', page, re.I) if "committeevotes" not in h.lower()]
         hrefs = list(dict.fromkeys(hrefs))
         have = set(pdfs.get(key) or [])
