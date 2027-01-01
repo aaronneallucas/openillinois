@@ -405,15 +405,23 @@ def read_votes(U, ga, members, st, budget, deadline, log):
     used = 0
     leg, vh, pdfs, bad = st.setdefault("leg", {}), st.setdefault("vh", {}), st.setdefault("pdf", {}), st.setdefault("bad", {})
     todo = []
+    today, recent = _days_ago(0), _days_ago(3)
+    swept = {k: d for k, d in st.get("swept", {}).items() if d >= _days_ago(7)}
+    st["swept"] = swept
     for ty, n, rec in U.all_bills(ga):
         key = ty + str(n)
         k = len(floor_tallies(rec.get("ac") or []))
+        last = max((x[0] for x in rec.get("ac") or []), default="")
         if k and vh.get(key, -1) < k:
-            todo.append((max((x[0] for x in rec.get("ac") or []), default=""), key, ty, n, rec, k))
+            todo.append((last, key, ty, n, rec, k))
+        elif last >= recent and swept.get(key) != today:
+            # daily safety check: any bill with an action in the last 3 days has its vote page looked at once a day,
+            # which catches a roll call whose action shows no tally or was posted before its PDF was
+            todo.append((last, key, ty, n, rec, max(k, vh.get(key, 0))))
     vfail = st.setdefault("vfail", {})
     # most recent activity first; bills whose pages failed in earlier updates go last, so they cannot block the rest
     todo.sort(key=lambda t: (-vfail.get(t[1], 0), t[0]), reverse=True)
-    st["vote_bills_left"] = len(todo)
+    st["vote_bills_left"] = sum(1 for t in todo if vh.get(t[1], -1) < len(floor_tallies(t[4].get("ac") or [])))
     if not todo:
         st["votes_done"] = True
         return used
@@ -445,6 +453,7 @@ def read_votes(U, ga, members, st, budget, deadline, log):
                 break
             continue
         vfail.pop(key, None)
+        swept[key] = today
         hrefs = [h for h in re.findall(r'href="([^"]*votehistory/[^"]+\.pdf)"', page, re.I) if "committeevotes" not in h.lower()]
         hrefs = list(dict.fromkeys(hrefs))
         have = set(pdfs.get(key) or [])

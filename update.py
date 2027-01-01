@@ -1167,6 +1167,11 @@ def main():
         save(spath, st)
         # a short summary for status.json (the full state is in ilga/state.json)
         status.setdefault("ilga", {})[str(ga)] = {k: st.get(k) for k in ("bills_left", "bills_done", "vote_bills_left", "votes_done", "check")}
+        latest = {}
+        for v in vote_all(ga, ilga.STORE):
+            if (v.get("date") or "") > latest.get(v.get("ch"), ""):
+                latest[v.get("ch")] = v.get("date") or ""
+        status["ilga"][str(ga)]["latest"] = latest
     try:
         import lobbying
         lobbying.update_lobbying(OUT, status, http_get, log, os.environ.get("LOBBY_MOCK_DIR", ""))

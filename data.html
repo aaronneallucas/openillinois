@@ -40,11 +40,11 @@ The <b>Maverick score</b> adds, for each vote against party, the number of party
   document.getElementById("cards").innerHTML=card("Last update",isNaN(up)?"—":up.toLocaleString([], {dateStyle:"medium",timeStyle:"short"}),"")+
     card("Open States requests last update",st.requests_last_run==null?"—":st.requests_last_run,"");
   function n(x){return x==null?"\u2014":Number(x).toLocaleString()}
-  document.getElementById("gas").innerHTML='<table class="tbl"><thead><tr><th>General Assembly</th><th>Votes from</th><th class="num">Bill files to read</th><th class="num">Bills to check</th><th class="num">Roll calls matched</th><th class="num">Votes agree</th></tr></thead><tbody>'+
+  document.getElementById("gas").innerHTML='<table class="tbl"><thead><tr><th>General Assembly</th><th>Votes from</th><th class="num">Bill files to read</th><th class="num">Bills to check</th><th class="num">Roll calls matched</th><th class="num">Votes agree</th><th>Latest roll call</th></tr></thead><tbody>'+
     a.assemblies.map(function(g){var s=(st.ilga||{})[g.ga]||{},c=s.check||{};
       return"<tr><td>"+Site.gaName(g.ga)+" ("+g.years+")</td><td>"+(g.vdir==="votes_ilga"?'<span class="st law">ilga.gov</span>':'<span class="st passed1">Open States</span>')+
         '</td><td class="num">'+n(s.bills_left)+'</td><td class="num">'+n(s.vote_bills_left)+'</td><td class="num">'+(c.os_votes?n(c.matched)+" of "+n(c.os_votes):"\u2014")+
-        '</td><td class="num">'+(c.member_agreement==null?"\u2014":(c.member_agreement*100).toFixed(2)+"%")+"</td></tr>"}).join("")+"</tbody></table>"+
+        '</td><td class="num">'+(c.member_agreement==null?"\u2014":(c.member_agreement*100).toFixed(2)+"%")+"</td><td>"+(s.latest?["house","senate"].filter(function(x){return s.latest[x]}).map(function(x){return (x==="house"?"House ":"Senate ")+Site.fmtDate(s.latest[x])}).join("<br>"):"\u2014")+"</td></tr>"}).join("")+"</tbody></table>"+
     '<p class="small">“Bill files to read” and “Bills to check” count what ilga.gov reading has left; “Roll calls matched” counts the Open States roll calls found on ilga.gov, and “Votes agree” the share of members recorded the same way in both. The first full read of ilga.gov is spread over several updates. The site switches to ilga.gov when nothing is left to read, at least 97% of the Open States roll calls have been found and at least 99% of member votes agree; votes that differ are listed in the update log.</p>';
   document.getElementById("log").textContent=(st.log||[]).join("\n")||"No log yet.";
   var L=[["data/members.json","All legislators seen, with contact details (JSON)"]];
