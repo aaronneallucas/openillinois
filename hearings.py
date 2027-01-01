@@ -139,7 +139,7 @@ def collect(U, ga, status, budget, pause=0.3):
     dirty, fails = set(), 0
     try:
         # committees and their hearing lists (new, changed or canceled hearings): every 6 hours
-        lists_due = not st.get("lists") or st["lists"] < (now - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M") or not comms
+        lists_due = not st.get("lists") or st["lists"] < (now - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M") or not comms
         for ch in (CHAMBERS if lists_due else ()):
             try:
                 comms.update(parse_committees(get("/%s/Committees" % CHAMBERS[ch]), ch))
@@ -180,7 +180,7 @@ def collect(U, ga, status, budget, pause=0.3):
                 return True
             d = h.get("d") or ""
             if d >= (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M"):
-                return h["f"] < (now - timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M")      # recent or upcoming: every few hours
+                return h["f"] < (now - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")      # recent or upcoming: every few hours
             return not h.get("fin")                                                           # passed: once more, then done
         due_list = [h for h in hears.values() if due(h)]
         todo = sorted([h for h in due_list if not h.get("f")], key=lambda h: h.get("d") or "", reverse=True) + \

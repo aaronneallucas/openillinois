@@ -2,7 +2,7 @@ name: Update data
 
 on:
   schedule:
-    - cron: "37 */2 * * *"     # every 2 hours (UTC); GitHub sometimes delays or skips scheduled runs, so run often
+    - cron: "23 */4 * * *"     # every 4 hours (UTC), each run doing more; GitHub sometimes delays or skips scheduled runs
   workflow_dispatch:
     inputs:
       req_budget:
@@ -13,7 +13,7 @@ on:
         default: ""
       ilga_budget:
         description: "Max ilga.gov requests for bills and roll call PDFs (0 skips)"
-        default: "2500"
+        default: "6000"
       vote_source:
         description: "Which source the site's votes come from (auto switches to ilga.gov once the two sources agree)"
         type: choice
@@ -21,10 +21,10 @@ on:
         default: auto
       hear_budget:
         description: "Max ilga.gov pages read for committee hearings and witness slips (0 skips)"
-        default: "600"
+        default: "1500"
       max_minutes:
         description: "Stop starting new requests after this many minutes (up to 330 for one long catch-up run)"
-        default: "50"
+        default: "120"
       full_refresh:
         description: "Re-read every bill from the start (spread over several runs)"
         type: boolean
@@ -56,10 +56,10 @@ jobs:
           REQ_BUDGET: ${{ inputs.req_budget || '30' }}
           GAS: ${{ inputs.gas }}
           FULL_REFRESH: ${{ inputs.full_refresh && '1' || '' }}
-          ILGA_BUDGET: ${{ inputs.ilga_budget || '2500' }}
+          ILGA_BUDGET: ${{ inputs.ilga_budget || '6000' }}
           VOTE_SOURCE: ${{ inputs.vote_source != 'auto' && inputs.vote_source || '' }}
-          HEAR_BUDGET: ${{ inputs.hear_budget || '600' }}
-          RUN_LIMIT_MIN: ${{ inputs.max_minutes || '50' }}
+          HEAR_BUDGET: ${{ inputs.hear_budget || '1500' }}
+          RUN_LIMIT_MIN: ${{ inputs.max_minutes || '120' }}
         run: python update.py
       - name: Commit changes
         if: always()

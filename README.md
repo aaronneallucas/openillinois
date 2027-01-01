@@ -5,7 +5,7 @@ Each floor roll call gets its own page with a color-coded box for every House or
 Member pages show missed votes (excused absences are counted separately), votes against party, the Maverick score, sponsored and cosponsored bills, and the members who vote most alike.
 The site also has a Bills tab, Rep. You, Compare and Data pages.
 
-Bills, actions, sponsors, synopses and floor roll calls come directly from [ilga.gov](https://www.ilga.gov): each bill's status file, and the official roll call PDF for every floor vote. The list of legislators comes from the [Open States legislator files](https://github.com/openstates/people). It is a static site for GitHub Pages. A GitHub Actions workflow refreshes the data every 2 hours.
+Bills, actions, sponsors, synopses and floor roll calls come directly from [ilga.gov](https://www.ilga.gov): each bill's status file, and the official roll call PDF for every floor vote. The list of legislators comes from the [Open States legislator files](https://github.com/openstates/people). It is a static site for GitHub Pages. A GitHub Actions workflow refreshes the data every 4 hours.
 
 ### The switch from Open States to ilga.gov
 
@@ -26,9 +26,9 @@ The whole site is fewer than 100 files, so it fits in one GitHub web upload. In 
 
 **The 104th General Assembly is already loaded.** The `data/` folder in this package was built from the Open States bulk file for the 104th (made Dec. 5, 2026): 13,249 bills and resolutions, 3,100 floor roll calls, and every voter and sponsor matched to a legislator. Scheduled runs only ask the API for bills that changed since that file was made, which takes a few requests each time.
 
-**Bills and roll calls from ilga.gov.** Each run reads up to 2,500 files from ilga.gov: first the bill status files that changed since the last run (the folder listing gives each file's date), then the roll call PDFs for bills whose actions show a floor vote not yet read. The first pass through the 104th (about 13,000 bill files and 3,000 roll calls) takes about a day of scheduled runs. To do it all at once, run the workflow by hand with `ilga_budget` set to `20000` and `max_minutes` set to `330`. After that, each run reads only what changed. The workflow installs `poppler-utils` for `pdftotext`, which turns the PDFs into text.
+**Bills and roll calls from ilga.gov.** Each run reads up to 6,000 files from ilga.gov: first the bill status files that changed since the last run (the folder listing gives each file's date), then the roll call PDFs for bills whose actions show a floor vote not yet read. The first pass through the 104th (about 13,000 bill files and 3,000 roll calls) takes about a day of scheduled runs. To do it all at once, run the workflow by hand with `ilga_budget` set to `20000` and `max_minutes` set to `330`. After that, each run reads only what changed. The workflow installs `poppler-utils` for `pdftotext`, which turns the PDFs into text.
 
-**Hearings and witness slips** are read from ilga.gov's hearing pages, up to 600 pages per run (committee lists are re-read every 6 hours), so the first pass through the 104th takes a few days of scheduled runs (or one long manual run with `hear_budget` set to `30000` and `max_minutes` set to `330`). After that, only upcoming and recent hearings are read again.
+**Hearings and witness slips** are read from ilga.gov's hearing pages, up to 1,500 pages per run (committee lists are re-read every run), so the first pass through the 104th takes a few days of scheduled runs (or one long manual run with `hear_budget` set to `30000` and `max_minutes` set to `330`). After that, only upcoming and recent hearings are read again.
 
 If the log shows `rate limited (429)`, lower `REQ_BUDGET` in `.github/workflows/update.yml` or run the workflow less often.
 
@@ -39,7 +39,7 @@ If the log shows `rate limited (429)`, lower `REQ_BUDGET` in `.github/workflows/
 | `update.py` | Runs each update: legislators from openstates/people, bills and votes (ilga.gov, and Open States until the switch), lobbying and hearings, then rebuilds every file under `data/`. Needs PyYAML (`pip install pyyaml`). |
 | `ilga.py` | Reads bill status files and floor roll call PDFs from ilga.gov, and compares the roll calls with Open States'. Needs `pdftotext` (poppler-utils). |
 | `import_bulk.py` | Loads an Open States bulk session ZIP for a General Assembly's first download. It skips the full bill text in the file. |
-| `.github/workflows/update.yml` | Runs `update.py` every 2 hours and commits the data. |
+| `.github/workflows/update.yml` | Runs `update.py` every 4 hours (up to 2 hours per run, well under GitHub's 6-hour job limit) and commits the data. |
 | `site.js`, `site.css` | Shared code and styles, including the navigation, tally bars, pager, rankings, charts and Rep. You. |
 | `index.html` | Front page: the latest House and Senate votes, counts, and recent bill activity. |
 | `votes.html`, `vote.html` | Vote lists and individual vote pages with the district map. |
