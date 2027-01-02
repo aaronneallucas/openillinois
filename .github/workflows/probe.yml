@@ -1,0 +1,17 @@
+name: Trial run (nothing saved)
+on: push
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q pyyaml && sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      - run: python update.py
+        env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}", ILGA_BUDGET: "300", HEAR_BUDGET: "220", RUN_LIMIT_MIN: "12"}
+      - run: |
+          git add -A data; git diff --cached --stat | tail -40
+          python -c "
+          import json;s=json.load(open('data/status.json'));print(s.get('ilga_ids'),s.get('roster_read'),s['ilga'])
+          r=json.load(open('data/ga/104/roster.json'));print(len(r['house']),len(r['senate']),r['house'][:2])"
+      - run: python tests/changeover.py | tail -4
