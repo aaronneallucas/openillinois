@@ -8,9 +8,8 @@ Votes    /Legislation/BillStatus/VoteHistory?...           each bill's list of r
                                                           one PDF per floor roll call, turned into text with
                                                           pdftotext (poppler-utils) and read
 
-Floor votes go to the "votes_ilga" store. While Open States is still the site's source, every ilga.gov vote is
-compared with the Open States copy of the same roll call; once ilga.gov's data is complete and agrees, the site
-switches to it (see crosscheck()).
+Which General Assembly ilga.gov's own pages are on is read from the pages themselves (read_current), so a changeover
+needs no edit here.
 
 State is kept in data/ga/<GA>/ilga/state.json:
   mt    {status file: last change seen}          bills read
@@ -27,7 +26,6 @@ PAUSE = float(os.environ.get("ILGA_PAUSE") or 0.2)
 VERSION = 3          # raise to make the next runs read every bill status file again
 # the status files' names shorten some types; the site (and ilga.gov's own pages) use the long ones
 FTP_TYPE = {"HJ": "HJR", "SJ": "SJR", "HC": "HJRCA", "SC": "SJRCA", "JS": "JSR"}
-STORE = "votes_ilga"
 CODES = {"Y", "N", "P", "NV", "E", "A"}
 RESULT_WORDS = {"PASSED", "LOST", "FAILED", "CONCURRED", "NON-CONCURRED", "ADOPTED", "NOT ADOPTED", "RECEDED", "OVERRIDDEN",
                 "ACCEPTED", "REJECTED", "PREVAILED", "TABLED"}
@@ -228,29 +226,84 @@ def bill_sponsors(p, origin, match, fa, nkey):
     return out
 
 
+def page_ga(page):
+    """The General Assembly a page is about, from its heading ("House Members - 105th General Assembly (2027-2028)")."""
+    m = re.search(r"<h\d[^>]*>[^<]*?-\s*(\d+)(?:st|nd|rd|th) General Assembly", page)
+    return int(m.group(1)) if m else 0
+
+
+def parse_roster(page):
+    return [[_t(n), _t(d), _t(p)[:1]] for n, d, p in
+            re.findall(r'href="/(?:House|Senate)/Members/Details/\d+">(.*?)</a>\s*</td>\s*<td>(.*?)</td>\s*<td>(.*?)</td>', page, re.S)]
+
+
+def read_current(U, status, members, log):
+    """ilga.gov's ids for the General Assembly its pages are on, and (once a day) that General Assembly's members."""
+    get = lambda p: U.http_get(BASE + p, tries=2, timeout=40, quiet=True).decode("utf-8", "replace")
+    page = get("/Legislation")
+    ga, ids = page_ga(page), re.search(r"DocTypeID=HB&(?:amp;)?GaId=(\d+)&(?:amp;)?SessionId=(\d+)", page, re.I)
+    if ga and ids:
+        new = {"gaid": ids.group(1), "sessionid": ids.group(2)}
+        if (status.setdefault("ilga_ids", {})).get(str(ga)) != new:
+            status["ilga_ids"][str(ga)] = new
+            log("ilga.gov is on the %dth General Assembly (GAID %s, SessionID %s)" % (ga, ids.group(1), ids.group(2)))
+            U.ASSEMBLIES.setdefault(ga, U.ga_info(ga)).update(new)
+    if status.get("roster_read") == U.today():
+        return
+    roster, gas = {}, set()
+    for ch in ("House", "Senate"):
+        page = get("/%s/Members" % ch)
+        gas.add(page_ga(page))
+        roster[ch.lower()] = parse_roster(page)
+    if len(gas) == 1 and 0 not in gas and len(roster["house"]) >= 100 and len(roster["senate"]) >= 50:
+        ga = gas.pop()
+        U.save(os.path.join(U.OUT, "ga", str(ga), "roster.json"), roster)
+        status["roster_read"] = U.today()
+        # only at the start; later appointments reach the Open States files soon enough
+        if U.ga_start(ga) <= U.today() <= U.days_from(U.ga_start(ga), 120):
+            U.sync_roster(members, ga, roster)
+    else:
+        log("ilga.gov: the member lists could not be read (%d House, %d Senate)" % (len(roster["house"]), len(roster["senate"])))
+
+
+PRESIDER = re.compile(r"^(Mr|Madam|Ms|Mrs)\.?\s*(Speaker|President)$", re.I)
+
+
+def seat_presider(v, members, serving, role_at):
+    """Roll calls name the Speaker and the Senate President only by title. They are the one serving member of the
+    chamber who is not listed by name; left unmatched when that is not exactly one person."""
+    titles = [x for x in v.get("x") or [] if PRESIDER.match(x[0])]
+    if len(titles) != 1 or len(v["x"]) != 1:
+        return False
+    dist = lambda p: (role_at(members.get(p) or {}, v["ch"], v.get("date")) or [0, ""])[1]
+    taken = {dist(p) for p in v["v"]}          # someone who just lost a seat may still be listed as serving
+    rest = [p for p, m in members.items() if p not in v["v"] and serving(m, v["ch"], v.get("date")) and dist(p) not in taken]
+    if len(rest) != 1:
+        # several members are missing from the list: the one who held the chair in the last roll calls read
+        rest = [p for p in rest if p == CHAIR.get((v["ch"], str(v["id"])[:3]))]
+    if len(rest) != 1:
+        return False
+    CHAIR[(v["ch"], str(v["id"])[:3])] = rest[0]
+    v["v"][rest[0]] = titles[0][1]
+    v["x"], v["_dirty"] = [], 1
+    return True
+
+
+CHAIR = {}
+
+
 def read_bills(U, ga, members, st, budget, deadline, log):
     """Read status files that changed since the last run. Returns requests used."""
-    a = U.ASSEMBLIES[ga]
     used = 0
     try:
         listing = parse_listing(U.http_get(BASE + "/ftp/legislation/%d/BillStatus/XML/" % ga, tries=2, timeout=120, quiet=True).decode("utf-8", "replace"))
         used += 1
     except Exception as e:
-        log("ilga.gov: could not read the bill status folder: %s" % repr(e)[:150])
+        if getattr(e, "code", 0) in (401, 403, 404) and not st.get("mt"):
+            log("ilga.gov: the %dth's bill folder is not open yet" % ga)
+        else:
+            log("ilga.gov: could not read the %dth's bill status folder: %s" % (ga, repr(e)[:150]))
         return used
-    if st.get("ver") == 2:
-        # version 2 filed joint resolutions under the status files' short types (SJ66 instead of SJR66): drop those
-        # records and read their files again under the site's types
-        for f in [f for f in st.get("mt", {}) if re.match(r"^\d+00(%s)\d" % "|".join(FTP_TYPE), f)]:
-            del st["mt"][f]
-        for d in (st.get("leg", {}), st.get("vh", {}), st.get("pdf", {})):
-            for k in [k for k in d if re.match(r"^(%s)\d" % "|".join(FTP_TYPE), k)]:
-                del d[k]
-        bdir = os.path.join(U.OUT, "ga", str(ga), "bills")
-        for f in os.listdir(bdir) if os.path.isdir(bdir) else []:
-            if re.match(r"^(%s)-\d+\.json$" % "|".join(FTP_TYPE), f):
-                os.remove(os.path.join(bdir, f))
-        st["ver"] = VERSION
     if st.get("ver") != VERSION:           # the way bill files are read changed: read them all again
         st["mt"], st["ver"] = {}, VERSION
     mt = st.setdefault("mt", {})
@@ -307,7 +360,7 @@ def read_bills(U, ga, members, st, budget, deadline, log):
             "id": old.get("id", ""), "t": p["t"] or old.get("t", ""), "ab": old.get("ab", ""), "cl": CLASS.get(ty, old.get("cl") or "bill"),
             "ch": origin, "sp": sp, "fa": min(dates) if dates else "", "la": max(dates) if dates else "",
             "lt": acts[-1][2] if acts else "", "ac": acts, "v": old.get("v") or [], "pa": pa,
-            "src": "%s/Legislation/BillStatus?DocNum=%d&GAID=%s&DocTypeID=%s&SessionID=%s&GA=%d" % (BASE, num, a["gaid"], ty, a["sessionid"], ga),
+            "src": U.bill_url(ga, ty, num),
             "subj": old.get("subj") or [], "os": old.get("os", ""), "u": listing[f],
             "sy": p["sy"], "syd": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "il": 1}
         mt[f] = listing[f]
@@ -403,6 +456,8 @@ def read_votes(U, ga, members, st, budget, deadline, log):
     """Read new floor roll call PDFs for bills whose actions show more floor roll calls than have been read."""
     a = U.ASSEMBLIES[ga]
     used = 0
+    if not a.get("sessionid"):
+        return used                             # no roll calls before ilga.gov opens the session
     leg, vh, pdfs, bad = st.setdefault("leg", {}), st.setdefault("vh", {}), st.setdefault("pdf", {}), st.setdefault("bad", {})
     todo = []
     today, recent = _days_ago(0), _days_ago(3)
@@ -483,7 +538,7 @@ def read_votes(U, ga, members, st, budget, deadline, log):
             rec_v = build_vote(U, ga, vid, url, rc, ch, ty + str(n), rec, match)
             if rec_v.get("warn"):
                 log("  ilga.gov: %s %s: %s" % (key, vid, rec_v["warn"]))
-            U.vote_put(ga, rec_v, STORE)
+            U.vote_put(ga, rec_v)
             have.add(vid)
             n_read += 1
         pdfs[key] = sorted(have)
@@ -500,18 +555,17 @@ def read_votes(U, ga, members, st, budget, deadline, log):
 
 
 def build_vote(U, ga, vid, url, rc, ch, bkey, bill, match):
-    a = U.ASSEMBLIES[ga]
     date = rc["date"] or ""
     rec = {"id": vid, "ga": ga, "ch": ch, "date": date, "b": bkey, "bt": (bill.get("t") or "")[:300], "m": motion_title(rc["motion"]),
            "mc": [], "r": result_for(rc, bill.get("ac") or [], ch), "v": {}, "x": [], "src": url, "no": rc["no"], "c": {}}
-    presiding = (a.get("presiding") or {}).get(ch, "")
     for code, name in rc["votes"]:
-        nm = presiding if re.match(r"^Mr\.?\s*(Speaker|President)$|^Madam\s*(Speaker|President)$", name, re.I) and presiding else name
-        pid = match(nm, ch, date)
+        pid = None if PRESIDER.match(name) else match(name, ch, date)
         if pid and pid not in rec["v"]:
             rec["v"][pid] = code
         else:
             rec["x"].append([name, code])
+    seat_presider(rec, match.members, U.serving, U.role_at)
+    rec.pop("_dirty", None)
     cnt = {"Y": 0, "N": 0, "P": 0}
     for code, _ in rc["votes"]:
         if code in cnt:
@@ -523,50 +577,3 @@ def build_vote(U, ga, vid, url, rc, ch, bkey, bill, match):
     if not rec["v"]:
         rec["warn"] = "no votes could be read"
     return rec
-
-
-# ---------------------------------------------------------------- comparison with Open States and the switch
-def crosscheck(U, ga, st, log):
-    """Compare ilga.gov roll calls with Open States' copies; returns True when the site should use ilga.gov."""
-    os_votes = U.vote_all(ga, "votes")
-    il_votes = U.vote_all(ga, STORE)
-    def key(v):
-        y = sum(1 for c in v["v"].values() if c == "Y") + sum(1 for x in v.get("x") or [] if x[1] == "Y")
-        n = sum(1 for c in v["v"].values() if c == "N") + sum(1 for x in v.get("x") or [] if x[1] == "N")
-        return (v.get("b"), v.get("ch"), (v.get("date") or "")[:10], y, n)
-    il = {}
-    for v in il_votes:
-        il.setdefault(key(v), []).append(v)
-    matched, agree, total, idmap, missing, differ = 0, 0, 0, {}, [], []
-    for v in os_votes:
-        hits = il.get(key(v)) or []
-        if not hits:
-            missing.append(v["id"])
-            continue
-        w = hits.pop(0)
-        matched += 1
-        idmap[v["id"]] = w["id"]
-        cls = lambda c: c if c in ("Y", "N", "P") else "M"
-        for pid, c in v["v"].items():
-            if pid in w["v"]:
-                total += 1
-                if cls(c) == cls(w["v"][pid]):
-                    agree += 1
-                elif len(differ) < 20:
-                    differ.append([w["id"], pid, c, w["v"][pid]])
-    cov = matched / len(os_votes) if os_votes else 1.0
-    agr = agree / total if total else 0.0
-    warn = sum(1 for v in il_votes if v.get("w"))
-    st["check"] = {"os_votes": len(os_votes), "ilga_votes": len(il_votes), "matched": matched, "coverage": round(cov, 4),
-                   "member_agreement": round(agr, 4), "warnings": warn, "missing_sample": missing[:10], "differ_sample": differ}
-    U.save(os.path.join(U.OUT, "ga", str(ga), "vote_idmap.json"), idmap)
-    log("ilga.gov check: %d of %d Open States roll calls found on ilga.gov (%.1f%%); members agree on %.2f%% of votes; %d ilga.gov roll calls with warnings"
-        % (matched, len(os_votes), 100 * cov, 100 * agr, warn))
-    for vid, pid, a, b in differ[:5]:
-        log("  differs: %s %s: Open States %s, ilga.gov %s" % (vid, pid, a, b))
-    for v in [v for v in il_votes if v.get("w")][:5]:
-        log("  warning: %s: %s" % (v["id"], v["w"]))
-    force = os.environ.get("VOTE_SOURCE", "").lower()
-    if force in ("ilga", "openstates"):
-        return force == "ilga"
-    return bool(st.get("bills_done") and st.get("votes_done") and cov >= 0.97 and agr >= 0.99)

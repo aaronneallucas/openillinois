@@ -7,25 +7,28 @@ ilga.gov publishes no data file for hearings, so this reads its pages:
   /<Chamber>/hearings/Results?...&View=Bill                  witness slips for one bill or amendment at that hearing;
                                                               the page carries them as JSON (witness-proponent-data, ...)
 
-Saved under data/ga/<ga>/hearings/:
-  index.json        committees and hearings, each with its bills, committee vote and witness slip counts
-  slips-<k>.json    witness slips, 32 files keyed by hearing id; {"<hearing>-<document>": {"p": [...], "o": [...], "n": [...]}}
-                    each slip is [name, firm/business/agency, representing, testimony]
-  flags.json        which slips match a registered lobbyist or lobbying entity (rebuilt every run)
-  by_lobby.json     for each lobbyist and lobbying entity, the slips that matched them
-  by_bill.json      for each bill, the slips that matched a lobbyist, lobbying entity or client
-  people.json       distinct registered lobbyists and people from lobbying groups per hearing ("<id>") and item ("<id>-<doc>")
-  lobby_summary.json  for each lobbyist / entity / client: [hearings, bills supported, opposed, no position, name-only matches]
+Saved under data/ga/<ga>/hearings/ (the site loads every file here except index.json):
+  index.json        what has been collected: committees and hearings, each with its bills, committee vote and slip counts
+  slips/<hearing>.json  the witness slips of one hearing, {"<document>": {"p": [...], "o": [...], "n": [...], "f": flags}};
+                    each slip is [name, firm/business/agency, representing, testimony]. Very large hearings continue in
+                    <hearing>-1.json, <hearing>-2.json ... "f" marks the slips that match the lobbying registrations
+  list.json         one short row per hearing, for the Hearings page; find.json has the bill numbers to search
+  d/<k>.json        hearing pages, 20 to a file: details, bills, and the lobbying groups on each bill
+  by/<kind><k>.json slips that matched each lobbyist (l), lobbying entity (e) and client (c)
+  lobby_summary.json  for each of them: [hearings, bills supported, opposed, no position, name-only matches]
 
 A hearing is read again while it is upcoming or recent (slips can be filed until the hearing ends) and once more
 after it has passed; older hearings are not read again.
 """
 import html as htmlmod, json, os, re, time, unicodedata
+import ilga
 from datetime import datetime, timedelta, timezone
 
 BASE = "https://www.ilga.gov"
 CHAMBERS = {"house": "House", "senate": "Senate"}
-SLIP_FILES = 32
+PART = 1500            # witness slips per file before a hearing continues in another file
+PER_FILE = 20          # hearings per d/<k>.json
+BY_FILES = 32          # by/<kind><k>.json files for each kind
 
 
 def _t(s):
@@ -110,8 +113,54 @@ def parse_slips(page):
     return out
 
 
+# ---- witness slip files
+def slips_read(U, out, hid):
+    """Every document's slips of one hearing, from all of its files."""
+    docs, i = {}, 0
+    while True:
+        part = U.load(os.path.join(out, "slips", hid + ("-%d" % i if i else "") + ".json"), None)
+        if part is None:
+            return docs
+        docs.update({k: v for k, v in part.items() if k != "_n"})
+        i += 1
+
+
+def slips_parts(docs):
+    """Split a hearing's documents into files of about PART slips."""
+    parts, cur, n = [], {}, 0
+    for doc in sorted(docs, key=lambda d: (len(d), d)):
+        k = sum(len(docs[doc].get(p) or []) for p in "pon")
+        if cur and n + k > PART:
+            parts.append(cur)
+            cur, n = {}, 0
+        cur[doc] = docs[doc]
+        n += k
+    if cur:
+        parts.append(cur)
+    return parts
+
+
+def slips_write(U, out, hid, docs, names=None):
+    """Write a hearing's slip files; returns {document: file number}."""
+    where = {}
+    for i, part in enumerate(slips_parts(docs)):
+        where.update({doc: i for doc in part})
+        obj = dict(part)
+        if names is not None:
+            used = {k for sl in part.values() for pos in (sl.get("f") or {}).values() for f in pos.values()
+                    for k in ("l" + f[0] if f[0] else "", "" if not f[2] else f[2] if f[2][0] == "c" else "e" + f[2]) if k}
+            if used:
+                obj["_n"] = {k: names.get(k, "") for k in sorted(used)}
+        U.save(os.path.join(out, "slips", hid + ("-%d" % i if i else "") + ".json"), obj)
+    i = len(set(where.values()))
+    while i and os.path.exists(os.path.join(out, "slips", "%s-%d.json" % (hid, i))):
+        os.remove(os.path.join(out, "slips", "%s-%d.json" % (hid, i)))
+        i += 1
+    return where
+
+
 def collect(U, ga, status, budget, pause=0.3):
-    """Read committee hearings and witness slips. U is the update module (http_get, load, save, log)."""
+    """Read committee hearings and witness slips. U is the update module. Returns the number of requests used."""
     out = os.path.join(U.OUT, "ga", str(ga), "hearings")
     os.makedirs(out, exist_ok=True)
     ipath = os.path.join(out, "index.json")
@@ -130,11 +179,10 @@ def collect(U, ga, status, budget, pause=0.3):
         time.sleep(pause)
         return U.http_get(BASE + path, tries=2, timeout=40, quiet=True).decode("utf-8", "replace")
 
-    def slips_file(hid):
-        k = int(hid) % SLIP_FILES
-        if k not in slipcache:
-            slipcache[k] = U.load(os.path.join(out, "slips-%02d.json" % k), {}) or {}
-        return k, slipcache[k]
+    def slips_of(hid):
+        if hid not in slipcache:
+            slipcache[hid] = slips_read(U, out, hid)
+        return slipcache[hid]
 
     dirty, fails = set(), 0
     try:
@@ -142,7 +190,15 @@ def collect(U, ga, status, budget, pause=0.3):
         lists_due = not st.get("lists") or st["lists"] < (now - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M") or not comms
         for ch in (CHAMBERS if lists_due else ()):
             try:
-                comms.update(parse_committees(get("/%s/Committees" % CHAMBERS[ch]), ch))
+                page = get("/%s/Committees" % CHAMBERS[ch])
+                on = ilga.page_ga(page)
+                if on != ga:
+                    # the site's committee pages have moved on to another General Assembly (or not reached this one
+                    # yet): its committees must not be filed here. Hearings already known are still finished below.
+                    U.log("Hearings: ilga.gov's committee pages are on the %dth, not the %dth; not reading its lists" % (on, ga))
+                    lists_due = False
+                    break
+                comms.update(parse_committees(page, ch))
             except StopIteration:
                 raise
             except Exception as e:
@@ -208,13 +264,13 @@ def collect(U, ga, status, budget, pause=0.3):
                     h[k] = det[k]
             if det.get("st"):
                 h["st"] = det["st"]
-            k, sf = slips_file(h["id"])
+            sf = slips_of(h["id"])
             past = (h.get("d") or "9") < (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
             complete = True
             for it in det["items"]:
                 o = old.get((it["doc"], it["vid"])) or {}
                 it["n"] = o.get("n")
-                key = "%s-%s" % (h["id"], it["doc"])
+                key = it["doc"]
                 # a hearing that has passed keeps the slips already read (so a hearing with hundreds of bills is
                 # read across several updates instead of starting over each time)
                 if past and o.get("n") is not None and key in sf:
@@ -224,7 +280,7 @@ def collect(U, ga, status, budget, pause=0.3):
                         sl = parse_slips(get("/%s/hearings/Results?CommitteeId=%s&HearingId=%s&CClerkVoteId=%s&LegislationDocumentId=%s&LegislationId=%s&View=Bill"
                                              % (ch, h["cid"], h["id"], it["vid"], it["doc"], it["leg"])))
                         sf[key] = sl
-                        dirty.add(k)
+                        dirty.add(h["id"])
                         it["n"] = [len(sl["p"]), len(sl["o"]), len(sl["n"])]
                         n_s += 1
                     except StopIteration:
@@ -248,13 +304,14 @@ def collect(U, ga, status, budget, pause=0.3):
                 U.log("  %d hearings read (%d witness slip pages)" % (n_h, n_s))
     except StopIteration:
         pass
-    for k in dirty:
-        U.save(os.path.join(out, "slips-%02d.json" % k), slipcache[k])
+    for hid in dirty:
+        slips_write(U, out, hid, slipcache[hid])
     hl = sorted(hears.values(), key=lambda h: (h.get("d") or "", h["id"]), reverse=True)
     U.save(ipath, {"committees": comms, "hearings": hl})
     left = sum(1 for h in hl if not h.get("f"))
     st.update({"checked": today, "requests": used[0], "hearings": len(hl), "unread": left})
     U.log("Hearings: %d committees, %d hearings (%d not read yet); %d requests" % (len(comms), len(hl), left, used[0]))
+    return used[0]
 
 
 # ---------------------------------------------------------------- lobbyist matching
@@ -293,96 +350,172 @@ def org_key(name):
     return " ".join(w)
 
 
-def flag(U, ga):
-    """Match every witness slip against the lobbying registrations; write flags.json and by_lobby.json."""
+def derive(U, ga, titles):
+    """Match every witness slip against the lobbying registrations and write the files the site loads.
+    titles = {bill: title}. Returns {"bills": {bill: {"hr": hearings, "lb": slips from lobbyists, "nm": names}}, "count": hearings}."""
     out = os.path.join(U.OUT, "ga", str(ga), "hearings")
-    lob = U.load(os.path.join(U.OUT, "lobby", "lobby.json"), None)
     idx = U.load(os.path.join(out, "index.json"), None)
-    if not lob or not idx:
-        return
+    if not idx:
+        return {"bills": {}, "count": 0}
+    lob = U.load(os.path.join(U.OUT, "lobby", "lobby.json"), None) or {}
+    comms, hears = idx.get("committees") or {}, idx.get("hearings") or []
+    # only registrations from this General Assembly's years, and the year before it (registrations are renewed in
+    # January, so a hearing that month may come first): someone who last registered years ago is not a lobbyist here
+    a = U.ASSEMBLIES[ga]
+    years = {str(y) for y in range(int(a["start"][:4]) - 1, int(a["end"][:4]))}
+    rows = {k: [r for r in lob.get(k) or [] if r[0] in years] for k in ("ex", "ct", "cl", "er")}
+    ents_on = {r[1] for k in rows for r in rows[k]}
+    lids_on, cons_on, clis_on = ({r[2] for r in rows[k]} for k in ("ex", "ct", "cl"))
+    names = {"e" + k: v[0] for k, v in (lob.get("ent") or {}).items()}
+    names.update({"l" + k: v for k, v in (lob.get("lob") or {}).items()})
+    names.update({"c" + k: v for k, v in (lob.get("cli") or {}).items()})
     people, orgs, links = {}, {}, {}
-    for lid, n in lob.get("lob", {}).items():
+    for lid, n in (lob.get("lob") or {}).items():
         k = person_key(n)
-        if k:
+        if k and lid in lids_on:
             people.setdefault(k, set()).add(lid)
-    for eid, a in lob.get("ent", {}).items():
-        k = org_key(a[0])
-        if k:
+    for eid, e in (lob.get("ent") or {}).items():
+        k = org_key(e[0])
+        if k and eid in ents_on:
             orgs.setdefault(k, set()).add(eid)
-    for cid, n in lob.get("cli", {}).items():
+    for cid, n in (lob.get("cli") or {}).items():
         k = org_key(n)
-        if k:
+        if k and cid in clis_on:
             orgs.setdefault(k, set()).add("c" + cid)
     # the organizations each lobbyist works for: their own registrations, plus every entity that hired their firm
     hired = {}
-    for y, e, c in lob.get("ct", []):
+    for y, e, c in rows["ct"]:
         hired.setdefault(c, set()).add(e)
-    for y, e, l in lob.get("ex", []):
+    for y, e, l in rows["ex"]:
         links.setdefault(l, set()).add(e)
         links[l] |= hired.get(e, set())
     for c, es in hired.items():
         links.setdefault(c, set()).update(es)
-    ent_words = {eid: set(org_key(a[0]).split()) - GENERIC for eid, a in lob.get("ent", {}).items()}
-    hinfo = {h["id"]: h for h in idx.get("hearings") or []}
-    flags, by, bybill, hsum = {}, {}, {}, {}
-    for k in range(SLIP_FILES):
-        sf = U.load(os.path.join(out, "slips-%02d.json" % k), {}) or {}
-        for key, sl in sf.items():
-            hid, doc = key.split("-", 1)
-            h = hinfo.get(hid) or {}
-            bill = next((i["b"] + ("(%s)" % i["a"] if i.get("a") else "") for i in h.get("items") or [] if i["doc"] == doc), "")
-            for pos, rows in sl.items():
-                for i, r in enumerate(rows):
-                    lids = people.get(person_key(r[0])) or set()
-                    ents = (orgs.get(org_key(r[1])) or set()) | (orgs.get(org_key(r[2])) or set())
-                    ents = {e for e in ents if org_key(r[1]) or org_key(r[2])}
-                    if not lids and not ents:
+    ent_words = {eid: set(org_key(e[0]).split()) - GENERIC for eid, e in (lob.get("ent") or {}).items()}
+
+    def match(r):
+        """One slip -> [lobbyist id, level, entity id] or None."""
+        lids = people.get(person_key(r[0])) or set()
+        k1, k2 = org_key(r[1]), org_key(r[2])
+        ents = ((orgs.get(k1) or set()) if k1 else set()) | ((orgs.get(k2) or set()) if k2 else set())
+        if not lids and not ents:
+            return None
+        lid, lvl = "", 0
+        if lids:
+            strong = [l for l in lids if links.get(l, set()) & ents]
+            if not strong:
+                # same organization written differently ("AARP IL" / "AARP Illinois Legislative Office")
+                words = [set(org_key(x).split()) - GENERIC for x in (r[1], r[2]) if x]
+                strong = [l for l in lids if any(w and ent_words.get(e) and (w <= ent_words[e] or ent_words[e] <= w)
+                                                 for w in words for e in links.get(l, ()))]
+            lid = sorted(strong or lids)[0]
+            lvl = 2 if strong else 1
+        eid = sorted(e for e in ents if not e.startswith("c"))[:1] or sorted(ents)[:1]
+        return [lid, lvl, eid[0] if eid else ""]
+
+    gkey = lambda e: e if e.startswith("c") else "e" + e
+    by, bills, listing, find, detail, keep, matched = {}, {}, [], {}, {}, set(), 0
+    for h in hears:
+        hid, day = h["id"], (h.get("d") or "")[:10]
+        docs = slips_read(U, out, hid)
+        label = {}
+        for it in h.get("items") or []:
+            label.setdefault(it["doc"], it["b"] + ("(%s)" % it["a"] if it.get("a") else ""))
+        who, cnt, groups = [set(), set()], {}, {}
+        for doc, sl in docs.items():
+            bill, fl, mine = label.get(doc, ""), {}, [set(), set()]
+            for pos in "pon":
+                for i, r in enumerate(sl.get(pos) or []):
+                    f = match(r)
+                    if not f:
                         continue
-                    lid, lvl = "", 0
-                    if lids:
-                        strong = [l for l in lids if links.get(l, set()) & ents]
-                        if not strong:
-                            # same organization written differently ("AARP IL" / "AARP Illinois Legislative Office")
-                            words = [set(org_key(x).split()) - GENERIC for x in (r[1], r[2]) if x]
-                            strong = [l for l in lids if any(w and ent_words.get(e) and (w <= ent_words[e] or ent_words[e] <= w)
-                                                             for w in words for e in links.get(l, ()))]
-                        lid = sorted(strong or lids)[0]
-                        lvl = 2 if strong else 1
-                    eid = sorted(e for e in ents if not e.startswith("c"))[:1] or sorted(ents)[:1]
-                    eid = eid[0] if eid else ""
-                    flags.setdefault(key, {}).setdefault(pos, {})[str(i)] = [lid, lvl, eid]
-                    who = person_key(r[0]) or r[0].lower()
-                    for scope in (hid, key):
-                        t = hsum.setdefault(scope, [set(), set()])
-                        if lid and lvl == 2:
-                            t[0].add(who)
-                        if eid:
-                            t[1].add(who)
-                    row = [hid, doc, bill, pos, (h.get("d") or "")[:10], r[0], r[2] or r[1]]
-                    # by_lobby rows: [hearing, document, bill, position, date, witness, organization, level, lobbyist id, entity id]
-                    if bill:
-                        bybill.setdefault(bill.split("(")[0], []).append([hid, bill, pos, (h.get("d") or "")[:10], r[0], r[2] or r[1], lid, lvl, eid])
-                    if lid:
-                        by.setdefault("l" + lid, []).append(row + [lvl, lid, eid])
+                    matched += 1
+                    lid, lvl, eid = f
+                    fl.setdefault(pos, {})[str(i)] = f
+                    person = person_key(r[0]) or r[0].lower()
+                    if lid and lvl == 2:
+                        mine[0].add(person)
                     if eid:
-                        by.setdefault(("" if eid.startswith("c") else "e") + eid, []).append(row + [lvl, lid, eid])
-    for v in by.values():
-        v.sort(key=lambda r: (r[4], r[0]), reverse=True)
+                        mine[1].add(person)
+                    # a group: the registered entity or client named on the slip, else the lobbyist
+                    gk = gkey(eid) if eid else "l" + lid if lvl == 2 else ""
+                    if gk:
+                        g = groups.setdefault(doc, {})
+                        g[(gk, pos)] = g.get((gk, pos), 0) + 1
+                    org = r[2] or r[1]
+                    # by rows: [hearing, bill, position, date, witness, organization, level, lobbyist id, entity id]
+                    row = [hid, bill, pos, day, r[0], org, lvl, lid, eid]
+                    if bill:
+                        b = bills.setdefault(bill.split("(")[0], {})
+                        b.setdefault("lb", []).append([hid, bill, pos, day, r[0], org, lid, lvl, eid])
+                        for k in ("l" + lid if lid else "", gkey(eid) if eid else ""):
+                            if k:
+                                b.setdefault("nm", {})[k] = names.get(k, "")
+                    if lid:
+                        by.setdefault("l" + lid, []).append(row)
+                    if eid:
+                        by.setdefault(gkey(eid), []).append(row)
+            if fl:
+                sl["f"] = fl
+            else:
+                sl.pop("f", None)
+            cnt[doc] = [len(mine[0]), len(mine[1])]
+            who[0] |= mine[0]
+            who[1] |= mine[1]
+        where = slips_write(U, out, hid, docs, names) if docs else {}
+        keep.update(hid + ("-%d" % i if i else "") for i in set(where.values()))
+        cname = comms.get(h.get("cid")) or [h.get("ch"), "Committee", ""]
+        items = []
+        for it in h.get("items") or []:
+            doc = it["doc"]
+            items.append({"b": it["b"], "a": it.get("a", ""), "t": titles.get(it["b"], ""), "vm": it.get("vm", ""), "r": it.get("r", ""),
+                          "tot": it.get("t", ""), "n": it.get("n"), "doc": doc, "s": where.get(doc, -1), "pc": cnt.get(doc, [0, 0]),
+                          "g": [[k, p, n] for (k, p), n in sorted((groups.get(doc) or {}).items(), key=lambda x: (-x[1], x[0]))]})
+            bills.setdefault(it["b"], {}).setdefault("hr", []).append(
+                [hid, h.get("d", ""), h.get("ch", ""), cname[1], it.get("a", ""), h.get("st", ""), it.get("vm", ""), it.get("r", ""), it.get("t", ""),
+                 it.get("n"), cnt.get(doc, [0, 0])[0]])
+        rec = {k: h[k] for k in ("id", "cid", "ch", "d", "loc", "st", "posted", "chair", "vice", "spokes", "sub", "note", "f") if h.get(k)}
+        rec.update({"cn": cname[1], "pc": [len(who[0]), len(who[1])], "items": items,
+                    "nm": {k: names.get(k, "") for k in sorted({g[0] for it in items for g in it["g"]})}})
+        detail.setdefault(str(int(hid) // PER_FILE), {})[hid] = rec
+        slips = sum(sum(it["n"]) for it in h.get("items") or [] if it.get("n"))
+        # list rows: [id, committee, date, place, status, bills, slips (-1 = not read yet), registered lobbyists, people from groups]
+        listing.append([hid, h.get("cid", ""), h.get("d", ""), h.get("loc", ""), h.get("st", ""), len(items), slips if h.get("f") else -1,
+                        len(who[0]), len(who[1])])
+        text = " ".join(dict.fromkeys(it["b"] + ("(%s)" % it["a"] if it.get("a") else "") for it in h.get("items") or []))
+        if text or h.get("sub"):
+            find[hid] = [text, h.get("sub", "")]
+    U.save(os.path.join(out, "list.json"), {"committees": {k: v[:2] for k, v in comms.items()}, "hearings": listing})
+    U.save(os.path.join(out, "find.json"), find)
+    U.save_dir(os.path.join(out, "d"), detail)
+    sd = os.path.join(out, "slips")
+    for f in os.listdir(sd) if os.path.isdir(sd) else []:
+        if f[:-5] not in keep:
+            os.remove(os.path.join(sd, f))
     # per lobbyist / entity / client: hearings attended and bills supported, opposed or neutral on.
     # For lobbyists only slips where name and organization both match count; name-only matches are counted apart.
-    summary = {}
-    for k, rows in by.items():
-        sure = [r for r in rows if not (k.startswith("l") and r[7] != 2)]
-        bills = {"p": set(), "o": set(), "n": set()}
+    summary, shards = {}, {}
+    for k, rs in by.items():
+        rs.sort(key=lambda r: (r[3], r[0]), reverse=True)
+        sure = [r for r in rs if not (k[0] == "l" and r[6] != 2)]
+        n = {"p": set(), "o": set(), "n": set()}
         for r in sure:
-            bills[r[3]].add(r[2].split("(")[0])
-        summary[k] = [len({r[0] for r in sure}), len(bills["p"]), len(bills["o"]), len(bills["n"]), len(rows) - len(sure)]
-    for v in bybill.values():
-        v.sort(key=lambda r: (r[3], r[0]))
-    U.save(os.path.join(out, "flags.json"), flags)
-    U.save(os.path.join(out, "by_lobby.json"), by)
-    U.save(os.path.join(out, "by_bill.json"), bybill)
-    # distinct people per hearing and per hearing item: [registered lobbyists, people from lobbying groups]
-    U.save(os.path.join(out, "people.json"), {k: [len(v[0]), len(v[1])] for k, v in sorted(hsum.items())})
+            n[r[2]].add(r[1].split("(")[0])
+        summary[k] = [len({r[0] for r in sure}), len(n["p"]), len(n["o"]), len(n["n"]), len(rs) - len(sure)]
+        sh = shards.setdefault(k[0] + str(int(k[1:]) % BY_FILES), {"_t": {}, "_n": {}})
+        sh[k] = rs
+        for r in rs:
+            b = r[1].split("(")[0]
+            if b:
+                sh["_t"][b] = titles.get(b, "")[:100]
+            if r[7]:
+                sh["_n"]["l" + r[7]] = names.get("l" + r[7], "")
+    U.save_dir(os.path.join(out, "by"), shards)
     U.save(os.path.join(out, "lobby_summary.json"), summary)
-    U.log("Hearings: %d witness slips matched lobbyists or lobbying entities" % sum(len(r) for f in flags.values() for r in f.values()))
+    for b in bills.values():
+        if "lb" in b:
+            b["lb"].sort(key=lambda r: (r[3], r[0]))
+        if "hr" in b:
+            b["hr"].sort(key=lambda r: (r[1], r[0]), reverse=True)
+    U.log("Hearings: %d witness slips of the %dth matched lobbyists or lobbying entities" % (matched, ga))
+    return {"bills": bills, "count": len(hears)}

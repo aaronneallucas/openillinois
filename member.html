@@ -38,8 +38,17 @@ var esc=Site.esc;
 var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present","cg"],m:["Not voting","cg"],e:["Excused","cg"]};
 (async function(){
   Site.nav("members");
-  var g=await Site.pickGA(),ga=g.ga,pid=Site.qs().get("id"),D=await Site.directory(ga),qch=Site.qs().get("chamber"),ME=qch?D.entry(pid,qch):D.byPid[pid];
-  if(!ME){document.getElementById("h").textContent="Member not found in the "+Site.gaName(ga);return}
+  var g=await Site.pickGA(),ga=g.ga,pid=Site.pid(Site.qs().get("id")),AS=await Site.assemblies(),got=await Promise.all([Site.directory(ga),Site.person(pid)]),D=got[0],info=got[1],qch=Site.qs().get("chamber");
+  /* a new legislator's provisional address (new-<ga>-<chamber>-<district>) leads to whoever now holds that seat */
+  var pv=/^new-(\d+)-(house|senate)-(\d+)$/.exec(pid);
+  if(pv&&!D.byPid[pid]){var seat=D.list.filter(function(m){return m.ch===pv[2]&&String(m.d)===pv[3]&&m.cur})[0];if(seat){location.replace(Site.memberHref(seat.id,ga,pv[2]));return}}
+  var ME=qch?D.entry(pid,qch):D.byPid[pid];
+  if(!ME){
+    /* not in this General Assembly: go to the latest one they served in, unless the link asked for this one */
+    if(info.gas&&info.gas.length&&!Site.qs().get("ga")){location.replace(Site.memberHref(pid,info.gas[0]));return}
+    document.getElementById("h").textContent=(info.n||"Member")+" isn\u2019t in the "+Site.gaName(ga);
+    document.getElementById("sub").innerHTML=(info.gas||[]).map(function(x){return'<a href="'+Site.memberHref(pid,x)+'">See the '+Site.ordinal(x)+"</a>"}).join(" · ");
+    return}
   var ch=ME.ch,s=ME.s||{},R=Site.ranks(D.list,ch);
   document.title=Site.who(ME)+" — "+Site.NAME;
   document.getElementById("h").textContent=Site.who(ME);
@@ -47,9 +56,8 @@ var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present
   var other=(D.all[pid]||[]).filter(function(x){return x.ch!==ch});
   document.getElementById("sub").innerHTML=Site.badge(ME.p)+" "+(Site.PARTY[ME.p]||"")+" · "+Site.chamberName(ch)+" District "+esc(ME.d)+" · "+Site.gaName(ga)+
     (ME.cur?"":" · served "+(ME.from&&ME.from>g.start?"from "+Site.fmtDate(ME.from)+" ":"")+(ME.to?"until "+Site.fmtDate(ME.to):""))+
-    other.map(function(o){return' · <a href="'+Site.memberHref(o.id,ga,o.ch)+'">also served in the '+Site.chamberName(o.ch)+"</a>"}).join("");
-  var all={};try{all=(await Site.json("data/members.json")).members||{}}catch(e){}
-  var info=all[ME.id]||{};
+    other.map(function(o){return' · <a href="'+Site.memberHref(o.id,ga,o.ch)+'">also served in the '+Site.chamberName(o.ch)+"</a>"}).join("")+
+    (info.gas||[]).filter(function(x){return x!==ga}).map(function(x){return' · <a href="'+Site.memberHref(pid,x)+'">'+Site.ordinal(x)+" General Assembly</a>"}).join("");
   if(info.img&&/^https:\/\//.test(info.img)){var ph=document.getElementById("photo");ph.src=info.img;ph.alt=ME.n;ph.style.display="";ph.onerror=function(){ph.style.display="none"}}
   var rows=[];
   function link(u,t){return/^https?:\/\//.test(u)?'<a href="'+esc(u)+'" target="_blank" rel="noopener">'+esc(t||u)+"</a>":esc(u)}
@@ -60,7 +68,7 @@ var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present
   var X=info.x||{},soc={twitter:"https://x.com/",facebook:"https://www.facebook.com/",instagram:"https://www.instagram.com/",youtube:"https://www.youtube.com/"};
   var sl=Object.keys(X).map(function(k2){return link(/^https?:/.test(X[k2])?X[k2]:soc[k2]+X[k2],k2.charAt(0).toUpperCase()+k2.slice(1))});
   if(sl.length)rows.push(["Social media",sl.join(" · ")]);
-  if(rows.length&&ME.cur){document.getElementById("contact").style.display="";document.getElementById("cdl").innerHTML=rows.map(function(r){return"<dt>"+r[0]+"</dt><dd>"+r[1]+"</dd>"}).join("")}
+  if(rows.length&&info.cur){document.getElementById("contact").style.display="";document.getElementById("cdl").innerHTML=rows.map(function(r){return"<dt>"+r[0]+"</dt><dd>"+r[1]+"</dd>"}).join("")}
   function card(k,v,d){return'<div class="card"><div class="k">'+k+'</div><div class="v">'+v+'</div><div class="d">'+(d||"")+"</div></div>"}
   document.getElementById("cards").innerHTML=card("Votes",(s.eligible||0).toLocaleString(),(s.yes||0)+" yes · "+(s.no||0)+" no · "+(s.present||0)+" present")+
     card("Missed votes",Site.pct(s.missed,s.eligible),(s.missed||0)+" missed"+(s.excused?" · "+s.excused+" excused (not counted)":"")+" · rank "+Site.rankText(R,"missed",ME.id))+
@@ -69,12 +77,11 @@ var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present
     card("Bills sponsored",ME.sp||0,(ME.co||0)+" cosponsored");
   document.querySelectorAll("#ptabs button").forEach(function(b){b.onclick=function(){
     document.querySelectorAll("#ptabs button").forEach(function(x){x.classList.toggle("on",x===b)});
+    if(b.dataset.t==="sim")similar();
     ["votes","spons","cospons","sim"].forEach(function(t){document.getElementById("p-"+t).style.display=t===b.dataset.t?"":"none"})}});
   // voting record
-  var MX={votes:[],members:{}},IDX={};
-  try{MX=await Site.json("data/ga/"+ga+"/"+ch+"/matrix.json");(await Site.json("data/ga/"+ga+"/"+ch+"/index.json")).forEach(function(v){IDX[v.id]=v})}catch(e){}
-  var mine=MX.members[ME.id]||"",VR=[];
-  MX.votes.forEach(function(id,i){var c=mine[i];if(!c||c==="-")return;var v=IDX[id]||{id:id};
+  var got2=await Promise.all([Site.memberFile(ga,pid),Site.tryJson("data/ga/"+ga+"/"+ch+"/index.json",[])]),B=got2[0],IX=got2[1].slice().reverse(),mine=(B.vec||{})[ch]||"",VR=[];
+  IX.forEach(function(v,i){var c=mine[i];if(!c||c==="-")return;
     var mv=0;if(c==="Y"||c==="N"){var p=(ME.p||"i").toLowerCase();mv=Math.abs((v[p+"Y"]||0)-(v[p+"N"]||0))}
     VR.push({v:v,c:c,mv:mv})});
   VR.reverse();
@@ -97,19 +104,22 @@ var LABEL={y:["YES","cy"],Y:["YES","cy"],n:["NO","cn"],N:["NO","cn"],p:["Present
   document.getElementById("dlv").onclick=function(){Site.saveFile(ME.n.replace(/[^A-Za-z0-9]+/g,"-")+"-votes-"+ga+".csv",Site.csv(["Date","Bill","Title","Motion","Result","Member voted","Against party","Maverick points"],
     cur.map(function(r){return[r.v.date,Site.billLabel(r.v.b),r.v.t,r.v.m,r.v.r,(LABEL[r.c]||[""])[0],"YN".indexOf(r.c)>-1?"yes":"",r.mv||""]})))};
   // bills
-  var B=await Site.sponsored(ga,pid);
   function bl(arr){return arr.slice().sort(function(a,b){return(b[4]||"").localeCompare(a[4]||"")}).map(function(b){
     return'<li><a class="bn" href="'+Site.billHref(ga,b[0])+'">'+esc(Site.billLabel(b[0]))+"</a> "+Site.statusPill(b[3])+" "+esc(b[1])+' <span class="bd">· filed '+Site.fmtDate(b[2])+"</span></li>"}).join("")||'<li class="small">None.</li>'}
   document.getElementById("sh").textContent=B.sp.length+" bills and resolutions where "+ME.n+" is the chief sponsor, latest activity first.";
   document.getElementById("ch").textContent=B.co.length+" bills and resolutions "+ME.n+" cosponsored.";
   document.getElementById("sl").innerHTML=bl(B.sp);document.getElementById("cl").innerHTML=bl(B.co);
-  // similar members
-  var sim=mine?Site.similar(MX.members,mine,ME.id):[];
+  // similar members: needs everyone's votes, so it is worked out when its tab is opened
+  var simDone=0;
+  async function similar(){
+  if(simDone++)return;
+  var MX=await Site.tryJson("data/ga/"+ga+"/"+ch+"/matrix.json",{members:{}}),sim=mine?Site.similar(MX.members,mine,ME.id):[];
   sim.sort(function(a,b){return b.pct-a.pct});
   function sl2(arr){return arr.map(function(x){var m=D.byId[x.id]||{n:x.id};return'<li><a href="'+Site.memberHref(x.id,ga)+'">'+esc(m.n)+"</a> "+Site.badge(m.p)+' <span class="bd">District '+esc(m.d||"")+"</span> — <b>"+x.pct.toFixed(1)+"%</b> alike <span class=\"bd\">("+x.same+" of "+x.common+")</span></li>"}).join("")||'<li class="small">Not enough votes in common yet.</li>'}
   document.getElementById("simh").innerHTML="Share of roll calls, among those where both cast Yes or No, on which the two voted the same way. "+
     '<a href="relationships.html?chamber='+ch+"&ga="+ga+"&a="+encodeURIComponent(pid)+'">See this member on the voting map, or compare them with anyone →</a>';
   document.getElementById("simtop").innerHTML=sl2(sim.slice(0,10));document.getElementById("simlow").innerHTML=sl2(sim.slice(-10).reverse());
+  }
 })();
 </script>
 </body>

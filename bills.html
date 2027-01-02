@@ -26,7 +26,8 @@
   Site.nav("bills");
   var g=await Site.pickGA(),ga=g.ga,esc=Site.esc,qs=Site.qs(),ty=(qs.get("type")||"_recent").toUpperCase(),stf="all",cache={},cur=[];
   if(ty==="_RECENT")ty="_recent";if(ty==="_ALL")ty="_all";
-  var types={};try{types=await Site.json("data/ga/"+ga+"/billlist/_types.json")}catch(e){}
+  Site.gaPicker(g);
+  var types=await Site.tryJson("data/ga/"+ga+"/billlist/_types.json",{});
   var total=Object.keys(types).reduce(function(a,k){return a+types[k]},0);
   document.getElementById("sub").textContent=Site.gaName(ga)+" ("+g.years+") · "+total.toLocaleString()+" bills and resolutions collected.";
   function chips(){document.getElementById("types").innerHTML='<button type="button" data-t="_recent"'+(ty==="_recent"?' class="on"':"")+'>Recent activity</button>'+
@@ -62,7 +63,7 @@
     var v=document.getElementById("gon").value.trim().toUpperCase().replace(/[\s.\-]+/g,""),m=v.match(/^([A-Z]*)0*(\d+)$/),msg=document.getElementById("gomsg");
     if(!m){msg.textContent="Type a bill number such as HB 1234.";return}
     var cands=m[1]?[m[1]]:["HB","SB"],hit=[];
-    for(const t of cands){if(!types[t])continue;var r=await rows(t);if(r.some(function(x){return x[1]===+m[2]}))hit.push(t)}
+    for(const t of cands){if(types[t]&&await Site.bill(ga,t+m[2]))hit.push(t)}
     if(hit.length===1){location.href=Site.billHref(ga,hit[0]+m[2]);return}
     if(hit.length>1){msg.innerHTML="Did you mean "+hit.map(function(t){return'<a href="'+Site.billHref(ga,t+m[2])+'">'+t+" "+m[2]+"</a>"}).join(" or ")+"?";return}
     msg.textContent=(m[1]?m[1]+" ":"")+m[2]+" isn\u2019t in the "+Site.gaName(ga)+"."};

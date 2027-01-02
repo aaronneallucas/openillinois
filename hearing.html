@@ -32,26 +32,22 @@ body{max-width:1300px}
 <div class="panel"><h2>Bills posted to this hearing</h2><p class="small">Each bill shows its witness slip counts, how many witnesses are registered lobbyists or come from lobbying groups, and which groups filed. Use <b>Show witness slips</b> on a bill to see every slip, with lobbyists and lobbying groups flagged.</p><div class="items" id="items"></div></div>
 <script src="site.js"></script>
 <script>
-var esc=Site.esc,GA,H,F,SL,LD,PP;
+var esc=Site.esc,GA,H;
 var T=Site.title;
-/* who a flag points to: registered lobbyist (confirmed), lobbying entity or client, or a possible lobbyist (name only) */
-function groupOf(f){
-  if(f[2])return{k:"g"+f[2],n:f[2].charAt(0)==="c"?T(LD&&LD.cli[f[2].slice(1)]||""):T(LD&&LD.ent[f[2]]?LD.ent[f[2]][0]:""),href:f[2].charAt(0)==="c"?Site.lobbyHref("c",f[2].slice(1)):Site.lobbyHref("e",f[2])};
-  return null}
+/* a lobbying group's key: "e12" a registered entity, "c34" a client of a lobbying firm, "l56" a registered lobbyist */
+function group(k,names){return{k:k,n:k.charAt(0)==="l"?Site.personName(names[k]||""):T(names[k]||""),href:Site.lobbyHref(k.charAt(0),k.slice(1)),person:k.charAt(0)==="l"}}
 function personLink(f,name){return f&&f[0]?'<a href="'+Site.lobbyHref("l",f[0])+'">'+esc(name)+"</a>":esc(name)}
-/* the lobbying groups (and confirmed lobbyists without a matched group) among one item's slips, by position */
-function groupsIn(fl){var G={};
-  ["p","o","n"].forEach(function(p){Object.keys(fl[p]||{}).forEach(function(k){var f=fl[p][k],g=groupOf(f);
-    if(!g&&f[0]&&f[1]===2)g={k:"l"+f[0],n:Site.personName(LD&&LD.lob[f[0]]||""),href:Site.lobbyHref("l",f[0]),person:1};
-    if(!g||!g.n)return;var x=G[g.k+p]=G[g.k+p]||{g:g,p:p,c:0};x.c++})});
-  return Object.keys(G).map(function(k){return G[k]}).sort(function(a,b){return b.c-a.c||a.g.n.localeCompare(b.g.n)})}
+/* the lobbying groups among one item's slips: [{g: group, p: position, c: witnesses}] */
+function groupsIn(it){return(it.g||[]).map(function(x){return{g:group(x[0],H.nm||{}),p:x[1],c:x[2]}}).filter(function(x){return x.g.n})}
 (async function(){
   Site.nav("hearings");
   var g=await Site.pickGA();GA=g.ga;
-  var I=await Site.hearings(GA),id=Site.qs().get("id");
-  H=I&&I.hearings.filter(function(h){return h.id===id})[0];
+  var id=Site.qs().get("id");
+  H=await Site.hearing(GA,id);
+  if(!H&&!Site.qs().get("ga")){   /* hearing ids are never reused, so an address without a General Assembly can be looked up */
+    for(const x of (await Site.assemblies()).assemblies){if(x.ga!==GA&&await Site.hearing(x.ga,id)){location.replace(Site.hearingHref(x.ga,id));return}}}
   if(!H){document.getElementById("h").textContent="Hearing not found";return}
-  var c=I.committees[H.cid]||[H.ch,"Committee"],name=Site.chamberName(c[0])+" "+c[1];
+  var name=Site.chamberName(H.ch)+" "+H.cn;
   document.title=name+" hearing — "+Site.NAME;
   document.getElementById("back").href="hearings.html?ga="+GA+"&committee="+H.cid;
   document.getElementById("h").innerHTML=esc(name)+" hearing"+(H.st==="canceled"?' <span class="st vetoed">Canceled</span>':H.st==="changed"?' <span class="st passed1">Changed</span>':"");
@@ -60,13 +56,9 @@ function groupsIn(fl){var G={};
   document.getElementById("info").innerHTML='<dl class="cnt">'+rows.filter(function(r){return r[1]}).map(function(r){return"<dt>"+r[0]+"</dt><dd>"+esc(r[1])+"</dd>"}).join("")+
     '<dt>On ilga.gov</dt><dd><a href="https://www.ilga.gov/'+(H.ch==="senate"?"Senate":"House")+"/hearings/details/"+H.cid+"/"+H.id+'" target="_blank" rel="noopener">Hearing details</a></dd></dl>'+
     (H.f?"":'<p class="small">This hearing hasn’t been read from ilga.gov yet.</p>');
-  F=(await Site.slipFlags(GA))||{};PP=(await Site.hearingPeople(GA))||{};
-  var LR=await Site.lobby();LD=LR&&LR.d;
-  var bills={};
-  for(const it of H.items||[]){if(!bills[it.b])bills[it.b]=await Site.bill(GA,it.b)}
   /* whole hearing: lobbying groups for and against, across all bills */
-  var all={};(H.items||[]).forEach(function(it){groupsIn(F[H.id+"-"+it.doc]||{}).forEach(function(x){var k=x.g.k+x.p,a=all[k]=all[k]||{g:x.g,p:x.p,c:0,b:[]};a.c+=x.c;if(a.b.indexOf(it.b)<0)a.b.push(it.b)})});
-  var tot=PP[H.id]||[0,0];
+  var all={};(H.items||[]).forEach(function(it){groupsIn(it).forEach(function(x){var k=x.g.k+x.p,a=all[k]=all[k]||{g:x.g,p:x.p,c:0,b:[]};a.c+=x.c;if(a.b.indexOf(it.b)<0)a.b.push(it.b)})});
+  var tot=H.pc||[0,0];
   if(tot[0]||tot[1]){var box=document.getElementById("lobsum");box.style.display="";
     function col(p,label){var arr=Object.keys(all).map(function(k){return all[k]}).filter(function(x){return x.p===p}).sort(function(a,b){return b.c-a.c||a.g.n.localeCompare(b.g.n)});
       return arr.length?'<div><h3 class="'+Site.POS[p][1]+'" style="margin:0 0 4px">'+label+" ("+arr.length+')</h3><ul class="blist gl">'+arr.map(function(x){
@@ -74,11 +66,11 @@ function groupsIn(fl){var G={};
     box.innerHTML='<h2>Lobbying at this hearing</h2><p class="small"><span class="lb">'+tot[0]+" registered lobbyist"+(tot[0]===1?"":"s")+'</span> <span class="lb org">'+tot[1]+" "+(tot[1]===1?"person":"people")+" from lobbying groups</span> filed witness slips. Lobbying groups are registered lobbying entities and clients of lobbying firms; registered lobbyists are counted when their name and organization both match their registration.</p>"+
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">'+col("p","For")+col("o","Against")+col("n","No position")+"</div>"}
   document.getElementById("items").innerHTML=(H.items||[]).map(function(it,i){
-    var b=bills[it.b],fl=F[H.id+"-"+it.doc]||{},pc=PP[H.id+"-"+it.doc]||[0,0],gs=groupsIn(fl);
+    var pc=it.pc||[0,0],gs=groupsIn(it);
     var names=gs.slice(0,8).map(function(x){return'<a class="'+Site.POS[x.p][1]+'" href="'+x.g.href+'">'+esc(x.g.n)+"</a>"}).join(", ")+(gs.length>8?" and "+(gs.length-8)+" more":"");
     return'<div class="row2" data-i="'+i+'" tabindex="0"><div><a href="'+Site.billHref(GA,it.b)+'"><b>'+esc(Site.billLabel(it.b))+"</b></a>"+(it.a?" "+esc(it.a):"")+"</div>"+
-      '<div class="small" style="margin:0">'+esc(b?Site.clip(b.t,90):"")+"</div>"+
-      "<div>"+(it.vm?esc(it.vm)+": <b>"+esc(it.r||"")+"</b> "+esc(it.t||""):'<span class="small">No committee vote</span>')+"</div>"+
+      '<div class="small" style="margin:0">'+esc(Site.clip(it.t||"",90))+"</div>"+
+      "<div>"+(it.vm?esc(it.vm)+": <b>"+esc(it.r||"")+"</b> "+esc(it.tot||""):'<span class="small">No committee vote</span>')+"</div>"+
       '<div class="cnts">'+(it.n?'<span class="cy">'+it.n[0]+' for</span><span class="cn">'+it.n[1]+' against</span>'+(it.n[2]?'<span class="cg">'+it.n[2]+" none</span>":""):'<span class="small">—</span>')+"</div>"+
       '<div class="lobline">'+(pc[0]?'<span class="lb">'+pc[0]+" registered lobbyist"+(pc[0]>1?"s":"")+"</span>":"")+(pc[1]?'<span class="lb org">'+pc[1]+" from lobbying groups</span>":"")+
         (names?"<span>"+names+"</span>":"")+(it.n?'<button type="button" class="showbtn" aria-expanded="false">Show witness slips'+(pc[0]||pc[1]?" and lobbyists":"")+" ▾</button>":"")+"</div></div>"+
@@ -91,8 +83,8 @@ async function toggle(i){
   if(box.style.display!=="none"){box.style.display="none";row.classList.remove("on");if(btn){btn.setAttribute("aria-expanded","false");btn.innerHTML=btn.innerHTML.replace("Hide","Show").replace("▴","▾")}return}
   box.style.display="";row.classList.add("on");if(btn){btn.setAttribute("aria-expanded","true");btn.innerHTML=btn.innerHTML.replace("Show","Hide").replace("▾","▴")}
   box.innerHTML='<p class="small">Loading witness slips…</p>';
-  SL=SL||await Site.slips(GA,H.id);
-  var it=H.items[i],s=(SL||{})[H.id+"-"+it.doc],fl=F[H.id+"-"+it.doc]||{},pos="all",who="all";
+  var it=H.items[i],SL=it.s<0?{}:await Site.slips(GA,H.id,it.s),s=SL[it.doc],NM=SL._n||{},fl=(s||{}).f||{},pos="all",who="all";
+  function groupOf(f){return f[2]?group(f[2].charAt(0)==="c"?f[2]:"e"+f[2],NM):null}
   if(!s){box.innerHTML='<p class="small">No witness slips collected for this item.</p>';return}
   var ALL=[];["p","o","n"].forEach(function(p){s[p].forEach(function(r,k){ALL.push({r:r,p:p,f:(fl[p]||{})[k]})})});
   function rank(x){return!x.f?0:(x.f[0]&&x.f[1]===2?3:0)+(x.f[2]?2:0)+(x.f[0]&&x.f[1]===1?1:0)}

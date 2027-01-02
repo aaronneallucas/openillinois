@@ -29,12 +29,14 @@ Slips are flagged when the name matches a registered lobbyist, or the firm or or
 (async function(){
   Site.nav("hearings");
   var g=await Site.pickGA(),ga=g.ga,esc=Site.esc,qs=Site.qs(),ch=qs.get("chamber")||"all";
-  var I=await Site.hearings(ga),F=(await Site.slipFlags(ga))||{};
-  if(!I){document.getElementById("sub").textContent="Hearings haven’t been collected yet. They are added by the next data update.";return}
-  var C=I.committees,H=I.hearings,now=new Date(),nowS=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16);
-  /* per hearing: slips, and distinct registered lobbyists (name and organization match) and people from lobbying groups */
-  var PP=(await Site.hearingPeople(ga))||{};
-  H.forEach(function(h){var n=0;(h.items||[]).forEach(function(it){if(it.n)n+=it.n[0]+it.n[1]+it.n[2]});var p=PP[h.id]||[0,0];h._n=n;h._l=p[0];h._g=p[1]});
+  Site.gaPicker(g,function(x){return x.totals&&x.totals.hearings});
+  var I=await Site.hearingList(ga);
+  if(!I){document.getElementById("sub").innerHTML=(await Site.nothingYet(g,"committee hearings",function(p){return"hearings.html?ga="+p})).replace(/<\/?p[^>]*>/g,"");document.querySelectorAll(".ctl,.tblwrap").forEach(function(e){e.style.display="none"});return}
+  var C=I.committees,now=new Date(),nowS=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  /* rows: [id, committee, date, place, status, bills, slips (-1 = not read yet), registered lobbyists (name and organization match), people from lobbying groups] */
+  var H=I.hearings.map(function(r){return{id:r[0],cid:r[1],ch:(C[r[1]]||[""])[0],d:r[2],loc:r[3],st:r[4],nb:r[5],f:r[6]>=0,_n:Math.max(0,r[6]),_l:r[7],_g:r[8]}});
+  /* the bill numbers on each hearing are loaded only when someone searches or downloads */
+  var FIND=null;async function need(){if(!FIND)FIND=await Site.hearingFind(ga)}
   document.getElementById("chs").innerHTML=[["all","Both chambers"],["house","House"],["senate","Senate"]].map(function(x){return'<button type="button" data-c="'+x[0]+'">'+x[1]+"</button>"}).join("");
   document.querySelectorAll("#chs button").forEach(function(b){b.onclick=function(){ch=b.dataset.c;fillCom();apply()}});
   function fillCom(){var sel=document.getElementById("com"),cur=sel.value;
@@ -46,21 +48,22 @@ Slips are flagged when the name matches a registered lobbyist, or the firm or or
   function name(h){var c=C[h.cid]||[h.ch,"Committee "+h.cid];return Site.chamberName(c[0])+" "+c[1]}
   function render(h){var up=(h.d||"")>=nowS,x=h.st==="canceled";
     return"<tr><td"+(up?' style="font-weight:700"':"")+">"+(h.d?Site.fmtDate(h.d)+" "+new Date(h.d).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}):"")+'</td><td><a href="'+Site.hearingHref(ga,h.id)+'"'+(x?' class="cx"':"")+">"+esc(name(h))+"</a>"+
-      (x?' <span class="st vetoed">Canceled</span>':h.st==="changed"?' <span class="st passed1">Changed</span>':"")+(up&&!x?' <span class="st passed">Upcoming</span>':"")+"</td><td>"+esc(h.loc||"")+'</td><td class="num">'+((h.items||[]).length||"")+
+      (x?' <span class="st vetoed">Canceled</span>':h.st==="changed"?' <span class="st passed1">Changed</span>':"")+(up&&!x?' <span class="st passed">Upcoming</span>':"")+"</td><td>"+esc(h.loc||"")+'</td><td class="num">'+(h.nb||"")+
       '</td><td class="num">'+(h.f?h._n.toLocaleString():'<span class="small">not read yet</span>')+'</td><td class="num">'+(h._l?'<span class="lb">'+h._l+"</span>":"")+'</td><td class="num">'+(h._g?'<span class="lb org">'+h._g+"</span>":"")+"</td></tr>"}
   function apply(){
     document.querySelectorAll("#chs button").forEach(function(b){b.classList.toggle("on",b.dataset.c===ch)});
     var terms=document.getElementById("q").value.toLowerCase().replace(/\b(hb|sb|hr|sr|hjr|sjr)\s+(\d)/g,"$1$2").split(/\s+/).filter(Boolean),com=document.getElementById("com").value,w=document.getElementById("when").value,lo=document.getElementById("lobonly").checked;
     cur=H.filter(function(h){if(ch!=="all"&&h.ch!==ch)return false;if(com&&h.cid!==com)return false;if(lo&&!h._l&&!h._g)return false;
       if(w==="up"&&(h.d||"")<nowS)return false;if(w==="past"&&(h.d||"")>=nowS)return false;
-      var hay=(name(h)+" "+(h.loc||"")+" "+(h.items||[]).map(function(i){return i.b}).join(" ")+" "+(h.sub||"")).toLowerCase();return terms.every(function(t){return hay.indexOf(t)>-1})});
+      var hay=(name(h)+" "+(h.loc||"")+" "+((FIND||{})[h.id]||[]).join(" ")).toLowerCase();return terms.every(function(t){return hay.indexOf(t)>-1})});
     if(w==="up")cur=cur.slice().reverse();
     document.getElementById("cnt").textContent=cur.length.toLocaleString()+" hearings";
     draw(cur,render);
   }
-  ["q","com","when","lobonly"].forEach(function(id){var e=document.getElementById(id);e.oninput=e.onchange=apply});
-  document.getElementById("dcsv").onclick=function(){Site.saveFile("illinois-hearings-"+ga+".csv",Site.csv(["Date","Committee","Place","Status","Bills","Witness slips","Registered lobbyists","People from lobbying groups","Page"],
-    cur.map(function(h){return[h.d,name(h),h.loc,h.st,(h.items||[]).map(function(i){return i.b+(i.a?"("+i.a+")":"")}).join(" "),h._n,h._l,h._g,new URL(Site.hearingHref(ga,h.id),location.href).href]})))};
+  ["com","when","lobonly"].forEach(function(id){var e=document.getElementById(id);e.oninput=e.onchange=apply});
+  document.getElementById("q").oninput=function(){need().then(apply)};
+  document.getElementById("dcsv").onclick=async function(){await need();Site.saveFile("illinois-hearings-"+ga+".csv",Site.csv(["Date","Committee","Place","Status","Bills","Witness slips","Registered lobbyists","People from lobbying groups","Page"],
+    cur.map(function(h){return[h.d,name(h),h.loc,h.st,(FIND[h.id]||[""])[0],h._n,h._l,h._g,new URL(Site.hearingHref(ga,h.id),location.href).href]})))};
   apply();
 })();
 </script>

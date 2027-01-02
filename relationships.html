@@ -337,7 +337,7 @@ function setUrl(){history.replaceState(null,"","?chamber="+CH+"&ga="+CG+(YOUMAP?
   LATEST=info.latest;
   CH=q.get("chamber")==="senate"?"senate":"house";
   CG=parseInt(q.get("ga"),10)||info.latest;
-  var list=info.assemblies.map(function(a){return{congress:a.ga,years:a.years}});
+  var list=info.assemblies.filter(function(a){return a.state!=="next"}).map(function(a){return{congress:a.ga,years:a.years}});
   document.getElementById("ch").value=CH;
   document.getElementById("cg").innerHTML=list.map(function(x){return'<option value="'+x.congress+'">'+Site.ordinal(x.congress)+" ("+x.years+")</option>"}).join("");
   document.getElementById("cg").value=CG;

@@ -9,6 +9,9 @@ Four datasets:
   66ef-btra  Active Lobbying Entities and Their Contractual Lobbyists (outside lobbyists hired)
   2hsr-n93j  Active Lobbying Entities and Their Clients
 
+The site loads smaller files made from lobby.json (see site_files): list-<kind>.json for the Lobbyists page and
+d/<kind><k>.json for the page of one entity (e), lobbyist (l), client (c) or outside lobbyist (o).
+
 They are read through the portal's public API (no key needed) once a day and saved as data/lobby/lobby.json:
   ent  {entity id: [name, address, city, state, zip, phone]}
   lob  {lobbyist id: name}
@@ -68,6 +71,56 @@ def keep_old_years(data, old):
                 data[names].setdefault(r[2], old[names][r[2]])
     data["years"] = sorted(set(data["years"]) | set(gone), reverse=True)
     return gone
+
+
+FILES = 32
+
+
+def site_files(out, d, save, save_dir):
+    """Files for the Lobbyists page and for each entity, lobbyist, client and outside lobbyist."""
+    years, every = d["years"], ["all"] + d["years"]
+    E, L, C, H = {i: {} for i in d["ent"]}, {}, {}, {}
+    for y, e in d.get("er") or []:
+        E.setdefault(e, {}).setdefault(y, {"ex": [], "ct": [], "cl": []})
+    for kind, back in (("ex", L), ("ct", H), ("cl", C)):
+        for y, e, x in d[kind]:
+            E.setdefault(e, {}).setdefault(y, {"ex": [], "ct": [], "cl": []})[kind].append(x)
+            back.setdefault(x, {}).setdefault(y, []).append(e)
+    counts = {y: [sum(1 for v in m.values() if y == "all" or y in v) for m in (E, L, C)] for y in every}
+    u = lambda i, k, y: len({x for yy, v in E[i].items() if y in ("all", yy) for x in v[k]})
+    hb = lambda i, y: len({e for yy, v in (H.get(i) or {}).items() if y in ("all", yy) for e in v})
+    head = {"years": years, "counts": counts}
+    p = lambda f: os.path.join(out, "lobby", f)
+    # rows: [id, name, city, {year or "all": [in-house, outside, clients, hired by]}]
+    save(p("list-e.json"), dict(head, rows=[[i, d["ent"][i][0], d["ent"][i][2], {y: [u(i, "ex", y), u(i, "ct", y), u(i, "cl", y), hb(i, y)]
+                                            for y in every if y == "all" or y in E[i]}] for i in sorted(d["ent"], key=int)]))
+    for k, M, names in (("l", L, d["lob"]), ("c", C, d["cli"])):
+        used = sorted({e for v in M.values() for es in v.values() for e in es}, key=int)
+        # rows: [id, name, {year: [entity ids]}]; ent = the entities' names
+        save(p("list-%s.json" % k), dict(head, ent={e: (d["ent"].get(e) or [""])[0] for e in used},
+                                         rows=[[i, names.get(i, ""), M[i]] for i in sorted(M, key=int)]))
+    shards = {}
+
+    def put(k, i, rec, refs):
+        sh = shards.setdefault(k + str(int(i) % FILES), {"_n": {}})
+        sh[i] = rec
+        for r in sorted(refs):
+            n = (d["ent"].get(r[1:]) or [None])[0] if r[0] == "e" else d[{"l": "lob", "c": "cli", "o": "con"}[r[0]]].get(r[1:])
+            if n:
+                sh["_n"][r] = n
+
+    for i, a in d["ent"].items():
+        ys, h = E[i], H.get(i) or {}
+        refs = {"l" + x for v in ys.values() for x in v["ex"]} | {"c" + x for v in ys.values() for x in v["cl"]} | {"e" + e for es in h.values() for e in es}
+        for v in ys.values():
+            for x in v["ct"]:       # an outside lobbyist's id may be a registered entity's, an in-house lobbyist's, or neither
+                refs |= {"o" + x, "e" + x} | ({"l" + x} if d["lob"].get(x) and d["lob"][x] == d["con"].get(x) else set())
+        put("e", i, {"a": a, "y": ys, "h": h}, refs)
+    for k, M, names in (("l", L, d["lob"]), ("c", C, d["cli"]), ("o", H, d["con"])):
+        for i, v in M.items():
+            h = (H.get(i) or {}) if k == "l" else {}
+            put(k, i, {"n": names.get(i, ""), "y": v, "h": h}, {"e" + e for es in list(v.values()) + list(h.values()) for e in es})
+    save_dir(p("d"), shards)
 
 
 def update_lobbying(out, status, http_get, log, mock_dir=""):

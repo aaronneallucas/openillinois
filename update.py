@@ -4,57 +4,42 @@
 Sources
   * ilga.gov (ilga.py) - each bill's status file (title, actions, sponsors, synopses) and the roll call PDF of
     every House and Senate floor vote. Reading the PDFs needs pdftotext (poppler-utils).
-  * Open States API v3 (https://v3.openstates.org) - the site's first source for bills and votes. It keeps running
-    for a General Assembly only until ilga.gov's roll calls are complete and agree with it (ilga.crosscheck), then
-    stops. Needs a free API key in the OPENSTATES_API_KEY environment variable.
+  * ilga.gov (hearings.py) - committee hearings and witness slips.
+  * data.illinois.gov (lobbying.py) - lobbying registrations.
   * openstates/people on GitHub - every legislator, with districts, dates served, contact details and the other
     spellings of their name used in roll calls. Needs PyYAML (pip install pyyaml). No key needed.
 
-Everything is written under data/. Run it as often as you like: each run reads only what changed since the last
-run, stops at its request budgets, and then rebuilds every derived file from what is stored, so a run that stops
-early never leaves the site half-built.
+General Assemblies are worked out from the calendar: a new one starts on the second Wednesday of January of every
+odd year. Around a changeover the old, current and next ones are all collected (see active_gas). Everything about
+one General Assembly is kept under data/ga/<number>/, because bill numbers, districts, committees and even a
+member's party or chamber can differ from one to the next. When nothing more can happen in an old one, it is closed:
+its files are built one last time and never touched again.
+
+Each run reads only what changed since the last run, stops at its budgets, and then rebuilds the files the site
+loads, so a run that stops early never leaves the site half-built.
 
 Environment
-  OPENSTATES_API_KEY  required for bill and vote requests
-  GAS                 General Assemblies to update, comma separated (default: the latest in ASSEMBLIES)
-  REQ_BUDGET          max Open States API requests this run (default 60; the free tier allows 250 a day)
-  REQ_PAUSE           seconds between API requests (default 6.5; the free tier allows 10 a minute)
-  FULL_REFRESH        "1" re-reads every bill from the start (uses many requests; spread over several runs)
+  GAS                 General Assemblies to collect, comma separated (default: see active_gas)
+  REBUILD             "1" rebuilds the files of closed General Assemblies too
   RUN_LIMIT_MIN       stop starting new requests after this many minutes (default 50)
   PEOPLE_DIR          optional local copy of openstates/people/data/il (instead of downloading from GitHub)
   ILGA_BUDGET         max ilga.gov requests for bill status files and roll call PDFs this run (default 2500; 0 skips)
   ILGA_MINUTES        minutes of the run for ilga.gov (default 60% of RUN_LIMIT_MIN)
   ILGA_PAUSE          seconds between ilga.gov requests (default 0.2)
-  VOTE_SOURCE         "ilga" or "openstates" to choose the site's vote source by hand (default: automatic)
   HEAR_BUDGET         max ilga.gov page requests for committee hearings and witness slips this run (default 1500; 0 skips)
-  OS_MOCK_DIR         testing only: read API responses from JSON files in this folder instead of the web
+  TODAY               testing only: pretend it is this day (YYYY-MM-DD)
 """
-import csv, io, json, os, re, ssl, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request
-from datetime import datetime, timezone
+import json, os, re, ssl, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request
+from datetime import date as Date, datetime, timedelta, timezone
 
-# General Assemblies this site knows about. Add an entry to collect another one (see README).
-# session = Open States' session identifier; start = inauguration day; years = label shown on the site.
-ASSEMBLIES = {
-    104: {"session": "104th", "start": "2025-01-08", "end": "2027-01-13", "years": "2025–2027",
-          # ilga.gov's ids for this General Assembly, and who presides ("Mr. Speaker", "Mr. President" in roll calls)
-          "gaid": "18", "sessionid": "114", "presiding": {"house": "Welch", "senate": "Harmon"}},
-}
+FIRST_GA = 104                 # the oldest General Assembly on the site
 SEATS = {"house": 118, "senate": 59}
-JURISDICTION = "ocd-jurisdiction/country:us/state:il/government"
-API = "https://v3.openstates.org"
 OUT = "data"
-PER_PAGE = 20
-CHUNK = 1000          # bills per file (data/ga/<ga>/bills/<TYPE>-<k>.json)
+CHUNK = 50                     # bills per file (data/ga/<ga>/bills/<TYPE>-<k>.json), so a bill page loads little else
+LAYOUT = 2                     # raise when the files build() writes change, so closed General Assemblies are rebuilt once
 
 T0 = time.time()
-KEY = os.environ.get("OPENSTATES_API_KEY", "").strip()
-# Open States' free tier allows 10 requests a minute and 250 a day (api-v3 auth.py, "default" tier)
-BUDGET = int(os.environ.get("REQ_BUDGET") or 60)
-PAUSE = float(os.environ.get("REQ_PAUSE") or 6.5)
 RUN_LIMIT = float(os.environ.get("RUN_LIMIT_MIN") or 50) * 60
-FULL = os.environ.get("FULL_REFRESH", "") in ("1", "true", "yes")
-MOCK = os.environ.get("OS_MOCK_DIR", "")
-used = 0
 log_lines = []
 
 
@@ -78,11 +63,79 @@ def load(path, default=None):
 
 
 def save(path, obj):
+    """Write a JSON file, unless it already says exactly that (so commits hold only real changes)."""
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except (OSError, ValueError):
+        pass
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+        f.write(text)
     os.replace(tmp, path)
+
+
+def save_dir(d, files):
+    """Write {name: object} as the .json files of a folder and remove any other .json file in it."""
+    for name, obj in files.items():
+        save(os.path.join(d, name + ".json"), obj)
+    for f in os.listdir(d) if os.path.isdir(d) else []:
+        if f.endswith(".json") and f[:-5] not in files:
+            os.remove(os.path.join(d, f))
+
+
+# ---------------------------------------------------------------- General Assemblies
+def today():
+    """Today's date in Illinois (near enough)."""
+    return os.environ.get("TODAY") or (datetime.now(timezone.utc) - timedelta(hours=6)).strftime("%Y-%m-%d")
+
+
+def days_from(day, n):
+    return (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=n)).strftime("%Y-%m-%d")
+
+
+def ga_start(ga):
+    """Second Wednesday of January: the 104th started on January 8, 2025, the 105th on January 13, 2027."""
+    y = 2025 + 2 * (ga - 104)
+    first = Date(y, 1, 1)
+    return Date(y, 1, 1 + (2 - first.weekday()) % 7 + 7).isoformat()
+
+
+def ga_info(ga):
+    y = 2025 + 2 * (ga - 104)
+    return {"start": ga_start(ga), "end": ga_start(ga + 1), "years": "%d–%d" % (y, y + 2), "gaid": "", "sessionid": ""}
+
+
+def current_ga():
+    ga = FIRST_GA
+    while ga_start(ga + 1) <= today():
+        ga += 1
+    return ga
+
+
+def active_gas():
+    """The current General Assembly; the next one from 60 days before it starts (bills are filed early); and the
+    previous one for 240 days after it ends (its last bills are still being signed and its records corrected)."""
+    c = current_ga()
+    out = [c]
+    if days_from(ga_start(c + 1), -60) <= today():
+        out.append(c + 1)
+    if c > FIRST_GA and today() <= days_from(ga_start(c), 240):
+        out.append(c - 1)
+    return out
+
+
+ASSEMBLIES = {}                # {number: ga_info}, filled by set_assemblies
+
+
+def set_assemblies(status, extra=()):
+    have = [int(d) for d in (os.listdir(os.path.join(OUT, "ga")) if os.path.isdir(os.path.join(OUT, "ga")) else []) if d.isdigit()]
+    for ga in sorted(set(have) | set(active_gas()) | set(extra)):
+        ASSEMBLIES[ga] = ga_info(ga)
+        ASSEMBLIES[ga].update((status.get("ilga_ids") or {}).get(str(ga)) or ({"gaid": "18", "sessionid": "114"} if ga == 104 else {}))
 
 
 # ---------------------------------------------------------------- web
@@ -213,40 +266,6 @@ def http_get(url, headers=None, tries=4, timeout=90, quiet=False):
     raise last
 
 
-def api(path, params):
-    """One Open States API request (counts against the budget). params may hold lists (repeated keys)."""
-    global used
-    if used >= BUDGET:
-        raise OutOfBudget("request budget used")
-    if time.time() - T0 > RUN_LIMIT:
-        raise OutOfBudget("run time limit")
-    used += 1
-    if MOCK:
-        return mock_api(path, params)
-    if not KEY:
-        raise SystemExit("OPENSTATES_API_KEY is not set")
-    q = urllib.parse.urlencode(params, doseq=True)
-    if used > 1:
-        time.sleep(PAUSE)
-    return json.loads(http_get(API + path + "?" + q, {"X-API-KEY": KEY, "Accept": "application/json"}))
-
-
-def mock_api(path, params):
-    """Testing: data/mock files named like bills-<page>.json, read in order of updated_at."""
-    if path.startswith("/jurisdictions"):
-        return load(os.path.join(MOCK, "jurisdiction.json"))
-    allb = load(os.path.join(MOCK, "bills.json"), [])
-    since = params.get("updated_since") or ""
-    allb = sorted([b for b in allb if b["updated_at"] >= since], key=lambda b: b["updated_at"])
-    page, per = int(params.get("page", 1)), int(params.get("per_page", 10))
-    chunk = allb[(page - 1) * per: page * per]
-    return {"results": chunk, "pagination": {"page": page, "per_page": per, "max_page": max(1, -(-len(allb) // per)), "total_items": len(allb)}}
-
-
-# ---------------------------------------------------------------- names and people
-# Legislators come from the openstates/people repository on GitHub (one YAML file per person). Each file lists
-# the person's roles with dates and districts, and the other spellings of their name that appear in roll calls
-# ("Ortiz, Aaron", "Turner, D."), which the Open States bulk files use instead of IDs.
 PARTY = {"democratic": "D", "democrat": "D", "republican": "R"}
 PEOPLE_REPO = "openstates/people"
 PEOPLE_DIR = os.environ.get("PEOPLE_DIR", "")   # optional local copy of openstates/people/data/il
@@ -437,7 +456,7 @@ def update_people(members, seen):
         if in_any_ga(p["roles"]) or pid in members:
             members.setdefault(pid, {}).update(p)
     for pid, m in members.items():
-        m["cur"] = pid in current
+        m["cur"] = pid in current or bool(m.get("prov"))
         last = (m.get("roles") or [None])[-1]
         if last:
             m["ch"], m["d"] = last[0], last[1]
@@ -445,21 +464,10 @@ def update_people(members, seen):
 
 
 # ---------------------------------------------------------------- bills
-BILL_RE = re.compile(r"^\s*([A-Z]+)\s*0*(\d+)\s*$")
-
-
-def bill_key(identifier):
-    m = BILL_RE.match((identifier or "").upper().replace(" ", " "))
-    return (m.group(1), int(m.group(2))) if m else (None, None)
-
-
 def chunk_path(ga, ty, n):
     return os.path.join(OUT, "ga", str(ga), "bills", "%s-%d.json" % (ty, (n - 1) // CHUNK))
 
 
-VOTE_CODE = {"yes": "Y", "no": "N", "other": "P", "present": "P", "not voting": "NV", "excused": "E", "absent": "A", "abstain": "P"}
-ORG_CH = {"lower": "house", "upper": "senate"}
-ACT_CH = {"lower": "H", "upper": "S", "executive": "G"}
 DOTS = re.compile(r"(?:\s*\.){3,}\s*")   # dot leaders such as "Public Act . . . . . 104-0012"
 PA_RE = re.compile(r"(?:Public Act|\bPA)[\s.]*(\d{2,3}-\d{3,4})", re.I)   # also "Governor Item/Reduction Veto PA 104-0464"
 
@@ -468,30 +476,18 @@ def short_id(ocd):
     return (ocd or "").split("/")[-1]
 
 
-# ---- floor votes are kept in small files under data/ga/<ga>/<store>/
-#   votes       Open States roll calls, by the first character of the vote id (16 files)
-#   votes_ilga  ilga.gov roll calls, by bill type and hundred ("HB-0" = HB 1 to HB 100)
-# The site reads the store named in assemblies.json ("vdir"); build() uses VOTES_FROM.
+# ---- floor votes: data/ga/<ga>/votes/<bill type>-<hundred>.json ("HB-0" = HB 1 to HB 100). A vote's id is the name of
+# its roll call PDF, which starts with the General Assembly (10400HB0022_04092025_023000T), so ids never collide.
 VSTORE, VDIRTY = {}, set()
-VOTES_FROM = "votes"
 
 
-def vote_key(vid, store="votes"):
-    if store == "votes":
-        return (vid[:1] or "_").lower()
+def vote_key(vid):
     m = re.search(r"^\d{3}00([A-Z]+?)0*(\d+)", vid)
     return "%s-%d" % (m.group(1), (int(m.group(2)) - 1) // 100) if m else "_"
 
 
-def vote_path(ga, key, store="votes"):
-    return os.path.join(OUT, "ga", str(ga), store, key + ".json")
-
-
-def vote_bucket(ga, vid, store="votes"):
-    key = vote_key(vid, store)
-    if (ga, store, key) not in VSTORE:
-        VSTORE[(ga, store, key)] = load(vote_path(ga, key, store), {}) or {}
-    return key, VSTORE[(ga, store, key)]
+def vote_path(ga, key):
+    return os.path.join(OUT, "ga", str(ga), "votes", key + ".json")
 
 
 def pack_vote(rec):
@@ -511,221 +507,79 @@ def unpack_vote(rec):
     return out
 
 
-def vote_put(ga, rec, store="votes"):
-    key, b = vote_bucket(ga, rec["id"], store)
-    b[rec["id"]] = pack_vote(rec)
-    VDIRTY.add((ga, store, key))
+def vote_put(ga, rec):
+    key = vote_key(rec["id"])
+    if (ga, key) not in VSTORE:
+        VSTORE[(ga, key)] = load(vote_path(ga, key), {}) or {}
+    VSTORE[(ga, key)][rec["id"]] = pack_vote(rec)
+    VDIRTY.add((ga, key))
 
 
-def vote_has(ga, vid, store="votes"):
-    return vid in vote_bucket(ga, vid, store)[1]
-
-
-def vote_all(ga, store="votes"):
-    d = os.path.join(OUT, "ga", str(ga), store)
+def vote_all(ga):
+    d = os.path.join(OUT, "ga", str(ga), "votes")
     for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        if f.endswith(".json") and (ga, store, f[:-5]) not in VSTORE:
-            VSTORE[(ga, store, f[:-5])] = load(os.path.join(d, f), {}) or {}
-    return [unpack_vote(r) for (g, st, _), b in VSTORE.items() if g == ga and st == store for r in b.values()]
+        if f.endswith(".json") and (ga, f[:-5]) not in VSTORE:
+            VSTORE[(ga, f[:-5])] = load(os.path.join(d, f), {}) or {}
+    return [unpack_vote(r) for (g, _), b in VSTORE.items() if g == ga for r in b.values()]
 
 
 def vote_flush():
-    for ga, store, key in sorted(VDIRTY):
-        save(vote_path(ga, key, store), VSTORE[(ga, store, key)])
+    for ga, key in sorted(VDIRTY):
+        save(vote_path(ga, key), VSTORE[(ga, key)])
     VDIRTY.clear()
 
 
-def process_bill(ga, b, members, match, chunks, votes_written):
-    ty, n = bill_key(b.get("identifier"))
-    if not ty:
-        return
-    path = chunk_path(ga, ty, n)
-    if path not in chunks:
-        chunks[path] = load(path, {})
-    ch = ORG_CH.get(((b.get("from_organization") or {}).get("classification")), "house" if ty.startswith("H") else "senate")
-    sp = []
-    for s in b.get("sponsorships") or []:
-        per = s.get("person") or {}
-        pid = per.get("id") or ""
-        if pid:
-            remember_person(members, per, s.get("name"))
-        else:
-            # sponsors can be added after filing, so try the filing date first and then the whole General Assembly
-            pid = match(s.get("name") or "", "", b.get("first_action_date") or "") or match(s.get("name") or "", "", "") or ""
-        sp.append([pid, s.get("name") or per.get("name") or "", 1 if s.get("primary") else 0, s.get("classification") or ""])
-    acts = []
-    pa = ""
-    for a in sorted(b.get("actions") or [], key=lambda a: (a.get("date") or "", a.get("order") or 0)):
-        desc = DOTS.sub(" ", a.get("description") or "").strip()
-        m = PA_RE.search(desc)
-        if m:
-            pa = m.group(1)
-        who = "G" if re.match(r"(Governor|Gov\.)\b", desc) else ACT_CH.get((a.get("organization") or {}).get("classification"), "")
-        acts.append([(a.get("date") or "")[:10], who, desc, a.get("classification") or []])
-    vids = []
-    for v in b.get("votes") or []:
-        rec = floor_vote(ga, v, ty + str(n), b.get("title") or "", members, match)
-        if rec:
-            vote_put(ga, rec)
-            votes_written.add(rec["id"])
-            vids.append(rec["id"])
-    old = chunks[path].get(str(n)) or {}
-    for vid in old.get("v") or []:          # keep votes saved earlier that this response no longer lists
-        if vid not in vids and vote_has(ga, vid):
-            vids.append(vid)
-    ab = ""
-    for x in b.get("abstracts") or []:
-        if x.get("abstract"):
-            ab = x["abstract"].strip()
-            break
-    src = ""
-    for x in b.get("sources") or []:
-        if x.get("url"):
-            src = x["url"]
-            break
-    if old.get("il"):
-        # ilga.gov's status file owns this record; Open States only adds its ids, subjects and votes
-        old.update({"id": short_id(b.get("id")), "ab": ab, "subj": b.get("subject") or [], "os": b.get("openstates_url") or "", "v": vids})
-        chunks[path][str(n)] = old
-        return
-    chunks[path][str(n)] = {
-        "id": short_id(b.get("id")), "t": b.get("title") or "", "ab": ab, "cl": (b.get("classification") or [""])[0],
-        "ch": ch, "sp": sp, "fa": (b.get("first_action_date") or "")[:10], "la": (b.get("latest_action_date") or "")[:10],
-        "lt": DOTS.sub(" ", b.get("latest_action_description") or "").strip(), "ac": acts, "v": vids, "pa": pa, "src": src or old.get("src", ""),
-        "subj": b.get("subject") or [], "os": b.get("openstates_url") or "", "u": b.get("updated_at") or "",
-        "sy": old.get("sy"), "syd": old.get("syd")}
+# ---- new legislators before Open States has them
+def sync_roster(members, ga, roster):
+    """ilga.gov's member list on the day a General Assembly starts has people that the Open States files get only days
+    or weeks later. They are added under a provisional id (new-<ga>-<chamber>-<district>), so their votes count from
+    the first roll call; merge_provisional() moves everything to the real id when it appears."""
+    start = ASSEMBLIES[ga]["start"]
+    idx = Matcher(members).idx
+    added = moved = 0
+    for ch, rows in roster.items():
+        for name, d, party in rows:
+            last = split_name(name)[0]
+            holds = lambda m: any(r[0] == ch and r[1] == d and (not r[3] or r[3] > start) for r in m.get("roles") or [])
+            hits = [p for p in idx.get(nkey(name), ()) if members[p].get("cur")]
+            # already known in this seat, by full name or (when the files spell the first name differently) by surname
+            if any(holds(members[p]) for p in hits) or any(holds(m) and nkey(last).split()[-1:] == nkey(m.get("l") or m.get("n", "")).split()[-1:] for m in members.values()):
+                continue
+            if len(hits) == 1:                # a sitting member who changed chamber or district
+                m = members[hits[0]]
+                m["roles"] = (m.get("roles") or []) + [[ch, d, start, ""]]
+                m["ch"], m["d"] = ch, d
+                moved += 1
+                continue
+            pid = "ocd-person/new-%d-%s-%s" % (ga, ch, d)
+            first = re.sub(r"\s+", " ", name[:name.lower().rfind(last.split()[0])] if last else name).strip()
+            members[pid] = {"n": name, "f": first, "l": name[len(first):].strip() or name, "p": party, "roles": [[ch, d, start, ""]], "cur": True,
+                            "prov": ga, "ch": ch, "d": d, "al": []}
+            added += 1
+    if added or moved:
+        log("Members of the %dth General Assembly from ilga.gov: %d new, %d in a new seat" % (ga, added, moved))
 
 
-def remember_person(members, per, fallback_name=""):
-    pid = per.get("id")
-    if not pid:
-        return
-    if pid in members:
-        return
-    m = members.setdefault(pid, {"cur": False, "n": per.get("name") or fallback_name or "", "p": party_code(per.get("party"))})
-    role = per.get("current_role") or {}
-    if role.get("org_classification") in ORG_CH:
-        m["ch"], m["d"] = ORG_CH[role["org_classification"]], str(role.get("district") or "")
-        m["roles"] = [[m["ch"], m["d"], "", ""]]
+def merge_provisional(members):
+    for pid in [p for p, m in members.items() if m.get("prov")]:
+        m = members[pid]
+        ch, d, start, _ = m["roles"][0]
+        last = nkey(split_name(m["n"])[0])
+        real = [p for p, x in members.items() if not x.get("prov") and nkey(x.get("l") or split_name(x.get("n", ""))[0]) == last
+                and any(r[0] == ch and r[1] == d and (not r[3] or r[3] > start) for r in x.get("roles") or [])]
+        if len(real) != 1:
+            continue
+        for sub in ("votes", "bills"):
+            dd = os.path.join(OUT, "ga", str(m["prov"]), sub)
+            for f in os.listdir(dd) if os.path.isdir(dd) else []:
+                with open(os.path.join(dd, f), encoding="utf-8") as fh:
+                    t = fh.read()
+                if short_id(pid) + '"' in t:
+                    save(os.path.join(dd, f), json.loads(t.replace(short_id(pid) + '"', short_id(real[0]) + '"')))
+        log("  %s is now in the Open States files; merged" % m["n"])
+        del members[pid]
 
 
-def floor_vote(ga, v, bkey, btitle, members, match):
-    org = v.get("organization") or {}
-    ch = ORG_CH.get(org.get("classification"))
-    people = v.get("votes") or []
-    if not ch:
-        # committee or unknown body; floor votes list (nearly) the whole chamber
-        return None
-    if len(people) < SEATS[ch] * 0.5:
-        return None
-    rec = {"id": short_id(v.get("id")), "ga": ga, "ch": ch, "date": v.get("start_date") or "", "b": bkey,
-           "bt": btitle[:300], "m": v.get("motion_text") or "", "mc": v.get("motion_classification") or [],
-           "r": (v.get("result") or "").lower(), "v": {}, "x": [], "src": ""}
-    for s in v.get("sources") or []:
-        if s.get("url"):
-            rec["src"] = s["url"]
-            break
-    rec["c"] = {(c.get("option") or "").lower(): c.get("value") for c in v.get("counts") or []}
-    for pv in people:
-        code = VOTE_CODE.get((pv.get("option") or "").lower(), "P")
-        per = pv.get("voter") or {}
-        pid = per.get("id")
-        if pid:
-            remember_person(members, per, pv.get("voter_name"))
-        else:
-            pid = match(pv.get("voter_name") or "", ch, rec["date"])
-        if pid:
-            rec["v"][pid] = code
-        else:
-            rec["x"].append([pv.get("voter_name") or "", code])
-    return rec
-
-
-DAILY_CAP = int(os.environ.get("REQ_DAILY") or 240)     # Open States free tier: 250 requests a day
-
-
-def daily_budget(status):
-    """Requests left today (UTC), so frequent runs never pass the free tier's daily limit."""
-    global BUDGET
-    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    d = status.setdefault("api_day", {})
-    if d.get("date") != day:
-        d.clear()
-        d.update({"date": day, "used": 0})
-    BUDGET = max(0, min(BUDGET, DAILY_CAP - d["used"]))
-    return d
-
-
-def collect(ga, members, status):
-    """Read bills changed since the saved cursor, newest changes last, until the budget runs out."""
-    st = status.setdefault("ga", {}).setdefault(str(ga), {})
-    a = ASSEMBLIES[ga]
-    if not st.get("session"):
-        st["session"] = a["session"]
-        try:
-            j = api("/jurisdictions/" + JURISDICTION, {"include": "legislative_sessions"})
-            ids = [s.get("identifier") for s in j.get("legislative_sessions") or []]
-            if a["session"] not in ids:
-                guess = [i for i in ids if i and i.startswith(str(ga))]
-                log("Session %r not found at Open States; sessions: %s" % (a["session"], ids))
-                if guess:
-                    st["session"] = guess[0]
-            st["sessions_seen"] = ids
-        except OutOfBudget:
-            raise
-        except Exception as e:
-            log("Could not check session names:", e)
-    if FULL:
-        st["cursor"], st["page"] = "", 1
-        st["backfill_done"] = False
-    cursor, page = st.get("cursor") or "", int(st.get("page") or 1)
-    match = Matcher(members)
-    chunks, votes_written, n_bills = {}, set(), 0
-    try:
-        while True:
-            params = {"jurisdiction": JURISDICTION, "session": st["session"], "sort": "updated_asc", "per_page": PER_PAGE, "page": page,
-                      "include": ["sponsorships", "actions", "votes", "abstracts", "sources"]}
-            if cursor:
-                # the API reads this with Python's fromisoformat, which (on its Python 3.9) rejects "Z" and time zones
-                params["updated_since"] = re.sub(r"[Zz]|[+-]\d\d:?\d\d$", "", cursor)[:19]
-            j = api("/bills", params)
-            res = j.get("results") or []
-            pg = j.get("pagination") or {}
-            for b in res:
-                process_bill(ga, b, members, match, chunks, votes_written)
-                n_bills += 1
-            last_u = max([b.get("updated_at") or "" for b in res] or [""])
-            if not res or page >= int(pg.get("max_page") or 1):
-                st["cursor"], st["page"] = (last_u or cursor), 1
-                st["backfill_done"] = True
-                break
-            # move the cursor forward when the page made progress; otherwise step to the next page
-            if last_u and last_u > cursor:
-                cursor, page = last_u, 1
-            else:
-                page += 1
-            st["cursor"], st["page"] = cursor, page
-    except OutOfBudget as e:
-        log("Stopped reading bills: %s" % e)
-    except Exception as e:
-        log("Error while reading bills:", repr(e))
-    finally:
-        for path, obj in chunks.items():
-            save(path, obj)
-        vote_flush()
-    st["last_run_bills"] = n_bills
-    st["last_run_votes"] = len(votes_written)
-    log("GA %d: %d bills read, %d floor votes saved, cursor %s" % (ga, n_bills, len(votes_written), st.get("cursor")))
-
-
-# ---------------------------------------------------------------- synopses from ilga.gov
-# Each bill's status file on the General Assembly's FTP site has the Legislative Reference Bureau synopsis as
-# introduced and a synopsis of every amendment ("House Floor Amendment No. 1", "Conference Committee Report No. 1").
-# Fiscal and other notes in the same file are skipped.
-ILGA_XML = ["https://www.ilga.gov/ftp/legislation/{ga}/BillStatus/XML/{ga}00{ty}{n:04d}.xml",
-            "https://my.ilga.gov/ftp/legislation/{ga}/BillStatus/XML/{ga}00{ty}{n:04d}.xml"]   # same files; second is a fallback
-SYN_BUDGET = int(os.environ.get("SYN_BUDGET") or 3000)
-SYN_PAUSE = float(os.environ.get("SYN_PAUSE") or 0.25)
 TAG_RE = re.compile(r"<(synopsistitle|SynopsisText)>(.*?)</\1>", re.S | re.I)
 
 
@@ -749,86 +603,6 @@ def parse_synopsis(xml):
     return out
 
 
-def fetch_synopses(ga, status):
-    """Read synopses for bills that have none yet or have had new actions since they were read."""
-    st = status.setdefault("ga", {}).setdefault(str(ga), {})
-    base = os.path.join(OUT, "ga", str(ga), "bills")
-    if not os.path.isdir(base) or SYN_BUDGET <= 0:
-        return
-    todo = []
-    for f in sorted(os.listdir(base)):
-        mm = re.match(r"^([A-Z]+)-\d+\.json$", f)
-        if not mm:
-            continue
-        for n, rec in (load(os.path.join(base, f), {}) or {}).items():
-            if rec.get("syd") and rec.get("la", "") <= rec["syd"]:
-                continue
-            # bills with floor votes first, then the most recent activity
-            todo.append((0 if rec.get("v") else 1, "" if rec.get("syd") else "0", rec.get("la", ""), mm.group(1), int(n)))
-    rank = {"HB": 0, "SB": 0, "HJR": 1, "SJR": 1, "HJRCA": 1, "SJRCA": 1, "HR": 2, "SR": 2}
-    todo.sort(key=lambda t: (rank.get(t[3], 3), t[0], -int(t[2].replace("-", "") or 0)))   # bills first, voted ones first
-    chunks, done, fails, tried, miss, found, today = {}, 0, 0, 0, 0, False, datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    log("Synopses: %d bills to read from ilga.gov (up to %d this run)" % (len(todo), SYN_BUDGET))
-    for _, _, _, ty, n in todo:
-        if done >= SYN_BUDGET or time.time() - T0 > RUN_LIMIT:
-            break
-        raw, got404, err = None, 0, ""
-        for tpl in ILGA_XML:
-            url = tpl.format(ga=ga, ty=ty, n=n)
-            try:
-                raw = http_get(url, tries=1, timeout=20, quiet=True)
-                break
-            except urllib.error.HTTPError as e:
-                got404 += e.code == 404
-                err = "HTTP %s" % e.code
-            except Exception as e:
-                err = repr(e)[:150]
-        tried += 1
-        if raw is None and got404 == len(ILGA_XML):
-            if not found:
-                # no file yet this run: maybe the address is wrong, so don't mark the bill as having no synopsis
-                miss += 1
-                if miss >= 30:
-                    log("Synopses: the first %d bills all returned 404; ilga.gov may have moved the files (%s)" % (miss, url))
-                    break
-                continue
-            raw = b""                    # no status file for this item (some resolutions and appointments)
-        if raw is None:
-            fails += 1
-            if fails == 1 or fails % 5 == 0:
-                log("  synopsis for %s%d failed: %s" % (ty, n, err))
-            if fails >= 6:
-                log("Synopses: stopping after %d failures in a row; ilga.gov may be down or refusing GitHub's servers" % fails)
-                break
-            continue
-        fails = 0
-        if raw and not found:
-            log("  first synopsis read: %s%d (%.1f s since start)" % (ty, n, time.time() - T0))
-        if raw:
-            found = True
-        xml = raw.decode("utf-8") if b"UTF-8" in raw[:80].upper() else raw.decode("latin-1")
-        path = chunk_path(ga, ty, n)
-        if path not in chunks:
-            chunks[path] = load(path, {})
-        rec = chunks[path].get(str(n))
-        if rec is None:
-            continue
-        rec["sy"] = parse_synopsis(xml) if xml else (rec.get("sy") or [])
-        rec["syd"] = today
-        done += 1
-        if done % 100 == 0:
-            log("  %d synopses read (%.0f min)" % (done, (time.time() - T0) / 60))
-            for p, obj in chunks.items():      # save as we go, so a cancelled run keeps its work
-                save(p, obj)
-        time.sleep(SYN_PAUSE)
-    for p, obj in chunks.items():
-        save(p, obj)
-    left = max(0, len(todo) - done)
-    st["synopses_left"] = left
-    log("Synopses: %d bills read from ilga.gov, %d still to read" % (done, left))
-
-
-# ---------------------------------------------------------------- derived files
 def all_bills(ga):
     base = os.path.join(OUT, "ga", str(ga), "bills")
     out = []
@@ -862,36 +636,52 @@ def status_of(ty, rec):
     return "introduced"
 
 
+def bill_url(ga, ty, n):
+    a = ASSEMBLIES[ga]
+    return "https://www.ilga.gov/Legislation/BillStatus?DocNum=%d&GAID=%s&DocTypeID=%s%s&GA=%d" % (
+        n, a.get("gaid") or ga - 86, ty, "&SessionID=" + a["sessionid"] if a.get("sessionid") else "", ga)
+
+
 def short_title(rec):
     t = (rec.get("t") or "").strip()
     return t[:160]
 
 
 def build(ga, members):
+    """Rebuild every file the site loads for one General Assembly; returns its totals."""
     g = os.path.join(OUT, "ga", str(ga))
     bills = all_bills(ga)
     # ---- votes
-    votes = [v for v in vote_all(ga, VOTES_FROM) if v.get("ch") in SEATS]
-    # each bill lists the roll calls in the store the site uses
+    votes = [v for v in vote_all(ga) if v.get("ch") in SEATS]
+    match = Matcher(members)
+    # each bill lists its roll calls; sponsors who weren't in the legislator files yet are looked up again
     byb = {}
     for v in sorted(votes, key=lambda v: (v.get("date") or "", v["id"])):
         byb.setdefault(v.get("b"), []).append(v["id"])
-    changed = {}
+    a, chunks = ASSEMBLIES[ga], {}
     for ty, n, rec in bills:
         want = byb.get(ty + str(n), [])
-        if (rec.get("v") or []) != want:
-            rec["v"] = want
-            changed.setdefault(chunk_path(ga, ty, n), {})[str(n)] = want
-    for path, fix in changed.items():
+        dirty = (rec.get("v") or []) != want
+        rec["v"] = want
+        for sp in rec.get("sp") or []:
+            if not sp[0]:
+                ch = ("house" if "House" in sp[3] else "senate" if "Senate" in sp[3] else rec.get("ch")) or "house"
+                sp[0] = match(sp[1], ch, rec.get("fa", "")) or match(sp[1], ch, "") or ""
+                dirty = dirty or bool(sp[0])
+        if a.get("sessionid") and "SessionID=" not in (rec.get("src") or ""):
+            rec["src"] = bill_url(ga, ty, n)    # filed before ilga.gov gave the session its id
+            dirty = True
+        if dirty:
+            chunks.setdefault(chunk_path(ga, ty, n), {})[str(n)] = rec
+    for path, recs in chunks.items():
         obj = load(path, {})
-        for k, want in fix.items():
-            if k in obj:
-                obj[k]["v"] = want
+        obj.update(recs)
         save(path, obj)
     # resolve people that could only be matched by name after the roster grew
-    match = Matcher(members)
+    import ilga
     for v in votes:
         if v.get("x"):
+            ilga.seat_presider(v, members, serving, role_at)
             keep = []
             for name, code in v["x"]:
                 pid = match(name, v["ch"], v.get("date"))
@@ -910,12 +700,21 @@ def build(ga, members):
             r = role_at(members.get(pid) or {}, v["ch"], v.get("date"))
             if r and r[1]:
                 dist[pid] = r[1]
-        if dist != v.get("dist") or v.pop("_dirty", None):
-            v["dist"] = dist
-            vote_put(ga, v, VOTES_FROM)
-    vote_flush()
+        if dist != v.get("dist"):
+            v["dist"], v["_dirty"] = dist, 1
     votes.sort(key=lambda v: (v.get("date") or "", v["id"]))
-    dirs = {}
+    # the next and previous roll call in the chamber, for the vote page's buttons
+    for ch in SEATS:
+        vs = [v for v in votes if v["ch"] == ch]
+        for i, v in enumerate(vs):
+            nb = [vs[i + 1]["id"] if i + 1 < len(vs) else "", vs[i - 1]["id"] if i else ""]
+            if v.get("nb") != nb:
+                v["nb"], v["_dirty"] = nb, 1
+    for v in votes:
+        if v.pop("_dirty", None):
+            vote_put(ga, v)
+    vote_flush()
+    dirs, vecs, vsum, top = {}, {}, {}, {}
     for ch in SEATS:
         vs = [v for v in votes if v["ch"] == ch]
         idx, cols = [], []
@@ -969,6 +768,10 @@ def build(ga, members):
                     s.append("m")
             rows[pid] = "".join(s)
         save(os.path.join(g, ch, "index.json"), list(reversed(idx)))
+        top[ch] = idx[-1] if idx else None
+        vsum.update({r["id"]: [r["id"], ch, r["date"], r["m"], r["r"], r["yes"], r["no"]] for r in idx})
+        for pid, x in rows.items():
+            vecs.setdefault(pid, {})[ch] = x     # one letter per roll call, oldest first (the index is newest first)
         save(os.path.join(g, ch, "matrix.json"), {"votes": [v["id"] for v, _, _ in cols], "members": rows})
         # stats per member
         for pid, s in rows.items():
@@ -982,10 +785,10 @@ def build(ga, members):
                          "yes": sum(1 for x in s if x in "yY"), "no": sum(1 for x in s if x in "nN")}
     # ---- bills: lists, sponsorships, stats
     lists, spons, recent = {}, {}, []
-    intro = {"house": {}, "senate": {}}
+    intro, statuses = {"house": {}, "senate": {}}, {}
     laws = {}
     for ty, n, rec in bills:
-        st = status_of(ty, rec)
+        st = statuses[ty + str(n)] = status_of(ty, rec)
         chief = next((s for s in rec.get("sp") or [] if s[2]), (rec.get("sp") or [None])[0])
         row = [n, short_title(rec), chief[1] if chief else "", chief[0] if chief else "", rec.get("fa", ""), rec.get("la", ""),
                (rec.get("lt") or "")[:140], st, rec.get("pa", ""), len(rec.get("v") or [])]
@@ -1003,43 +806,58 @@ def build(ga, members):
                 continue
             e = spons.setdefault(s[0], {"sp": [], "co": []})
             e["sp" if s[2] else "co"].append([ty + str(n), short_title(rec), rec.get("fa", ""), st, rec.get("la", "")])
-    bdir = os.path.join(g, "billlist")
-    os.makedirs(bdir, exist_ok=True)
-    for f in os.listdir(bdir):
-        os.remove(os.path.join(bdir, f))
+    lst = {}
     for ty, rows in lists.items():
         rows.sort(key=lambda r: r[0])
-        save(os.path.join(bdir, ty + ".json"), rows)
+        lst[ty] = rows
     recent.sort(key=lambda r: (r[6] or "", r[0], r[1]), reverse=True)
-    save(os.path.join(bdir, "_recent.json"), recent[:600])
-    save(os.path.join(bdir, "_types.json"), {ty: len(r) for ty, r in sorted(lists.items(), key=lambda kv: -len(kv[1]))})
-    # sponsored / cosponsored bills, 16 files keyed by the first character of the member id
-    mdir = os.path.join(g, "members")
-    os.makedirs(mdir, exist_ok=True)
-    for f in os.listdir(mdir):
-        os.remove(os.path.join(mdir, f))
-    buckets = {}
-    for pid, e in spons.items():
-        u = short_id(pid)
-        buckets.setdefault(u[:1], {})[u] = e
-    for k, b in buckets.items():
-        save(os.path.join(mdir, k + ".json"), b)
+    lst["_recent"] = recent[:600]
+    lst["_types"] = {ty: len(r) for ty, r in sorted(lists.items(), key=lambda kv: -len(kv[1]))}
+    save_dir(os.path.join(g, "billlist"), lst)
+    # one small file per member: their votes, sponsored and cosponsored bills
+    save_dir(os.path.join(g, "members"), {short_id(pid): dict(spons.get(pid) or {"sp": [], "co": []}, vec=vecs.get(pid) or {})
+                                          for pid in set(spons) | set(vecs)})
+    # what a bill page shows besides the bill itself: status, roll calls, hearings and lobbying (names included)
+    hear = {"bills": {}, "count": 0}
+    try:
+        import hearings
+        hear = hearings.derive(sys.modules[__name__], ga, {ty + str(n): short_title(rec) for ty, n, rec in bills})
+    except Exception as e:
+        log("Hearings: could not prepare the %dth's pages:" % ga, repr(e)[:300])
+        raise
+    extra = {}
+    for ty, n, rec in bills:
+        k = ty + str(n)
+        e = {"st": statuses[k]}
+        if rec.get("v"):
+            e["vt"] = [vsum[i] for i in rec["v"] if i in vsum]
+        e.update(hear["bills"].get(k) or {})
+        extra.setdefault("%s-%d" % (ty, (n - 1) // CHUNK), {})[str(n)] = e
+    save_dir(os.path.join(g, "billx"), extra)
     # ---- directory: everyone who voted or sponsored in this GA
     # one entry per member and chamber (someone appointed from the House to the Senate appears in both)
-    a = ASSEMBLIES[ga]
+    ended = a["end"] <= today()
     keys = set(dirs)
     for pid in spons:
         if not any(k[0] == pid for k in keys):
             m = members.get(pid) or {}
             r = [x for x in m.get("roles") or [] if (not x[2] or x[2] <= a["end"]) and (not x[3] or x[3] >= a["start"])]
             keys.add((pid, (r[-1][0] if r else m.get("ch")) or "house"))
+    if a["start"] <= today() < a["end"]:
+        # the current General Assembly lists everyone on ilga.gov's member list, before they have voted or sponsored
+        for ch, rows in (load(os.path.join(g, "roster.json"), {}) or {}).items():
+            for name, d, _ in rows:
+                pid = match(name, ch, today())
+                if pid:
+                    keys.add((pid, ch))
     out = []
     for pid, ch in keys:
         m = members.get(pid) or {}
         st = dirs.get((pid, ch))
         rs = [x for x in m.get("roles") or [] if x[0] == ch and (not x[2] or x[2] <= a["end"]) and (not x[3] or x[3] >= a["start"])]
         r = rs[-1] if rs else None
-        cur = bool(m.get("cur")) and bool(r) and not r[3]
+        # in a General Assembly that is over, "current" means serving when it ended
+        cur = bool(r) and (not r[3] or r[3] >= days_from(a["end"], -7)) if ended else bool(m.get("cur")) and bool(r) and not r[3]
         out.append({"id": pid, "n": m.get("n", ""), "l": m.get("l") or split_name(m.get("n", ""))[0].title(), "p": m.get("p", ""),
                     "ch": ch, "d": (r[1] if r else m.get("d", "")), "cur": cur, "img": m.get("img", ""),
                     "from": r[2] if r else "", "to": r[3] if r else "",
@@ -1052,7 +870,8 @@ def build(ga, members):
         if d:
             vday[v["ch"]][d] = vday[v["ch"]].get(d, 0) + 1
     totals = {"bills": len(bills), "votes": {c: sum(vday[c].values()) for c in SEATS}, "laws": sum(laws.values()),
-              "types": {ty: len(r) for ty, r in lists.items()}}
+              "types": {ty: len(r) for ty, r in lists.items()}, "hearings": hear["count"]}
+    save(os.path.join(g, "home.json"), {"totals": totals, "votes": top, "recent": recent[:12]})
     save(os.path.join(g, "stats.json"), {"introduced": intro, "laws": laws, "votes": vday, "totals": totals})
     return totals
 
@@ -1085,26 +904,50 @@ def load_state():
     return status, members, seen
 
 
+CONTACT = ("img", "em", "ca", "cv", "da", "dv", "x", "w")
+
+
 def finish(status, members, seen):
-    """Rebuild every derived file and save the state."""
-    global VOTES_FROM
-    totals, vdir = {}, {}
-    src = status.get("vote_source") or {}
-    for ga in sorted(ASSEMBLIES):
-        VOTES_FROM = vdir[ga] = "votes_ilga" if src.get(str(ga)) == "ilga" else "votes"
-        if os.path.isdir(os.path.join(OUT, "ga", str(ga))):
-            totals[ga] = build(ga, members)
-    save(os.path.join(OUT, "members.json"), {"updated": now_iso(), "members": members})
+    """Rebuild the files the site loads and save the state."""
+    active, rows, served = active_gas(), [], {}
+    before = {a["ga"]: a for a in (load(os.path.join(OUT, "assemblies.json"), {}) or {}).get("assemblies") or []}
+    cur = current_ga()
+    for ga, a in sorted(ASSEMBLIES.items(), reverse=True):
+        if not os.path.isdir(os.path.join(OUT, "ga", str(ga), "bills")):
+            continue                            # nothing collected yet
+        st = status.setdefault("ga", {}).setdefault(str(ga), {})
+        if st.get("closed") == LAYOUT and ga not in active and ga in before and os.environ.get("REBUILD") != "1":
+            totals = before[ga]["totals"]       # closed: its files stay as they were
+        else:
+            totals = build(ga, members)
+            if ga not in active:
+                st["closed"] = LAYOUT
+                log("The %dth General Assembly is closed; its files will not change again" % ga)
+        for m in (load(os.path.join(OUT, "ga", str(ga), "directory.json"), {}) or {}).get("members") or []:
+            served.setdefault(short_id(m["id"]), {})[ga] = 1
+        il = (status.get("ilga") or {}).get(str(ga)) or {}
+        rows.append({"ga": ga, "years": a["years"], "start": a["start"], "end": a["end"],
+                     "state": "next" if ga > cur else "current" if ga == cur else "past", "closed": bool(st.get("closed")),
+                     "done": bool(il.get("bills_done") and il.get("votes_done")), "totals": totals})
+    # contact details and the General Assemblies each member appears in: 16 small files
+    shards = {}
+    for u, gas in served.items():
+        m = members.get("ocd-person/" + u) or {}
+        e = {k: m[k] for k in CONTACT if m.get(k)}
+        e.update({"n": m.get("n", ""), "cur": bool(m.get("cur")), "gas": sorted(gas, reverse=True)})
+        shards.setdefault(u[:1], {})[u] = e
+    save_dir(os.path.join(OUT, "people"), shards)
+    save(os.path.join(OUT, "members.json"), {"members": members})
     save(os.path.join(OUT, "people_seen.json"), seen)
-    save(os.path.join(OUT, "assemblies.json"), {"latest": max(ASSEMBLIES), "assemblies": [
-        dict(ga=ga, years=a["years"], start=a["start"], end=a["end"], session=a["session"], vdir=vdir.get(ga, "votes"),
-             done=bool(status.get("ga", {}).get(str(ga), {}).get("backfill_done")), totals=totals.get(ga, {}))
-        for ga, a in sorted(ASSEMBLIES.items(), reverse=True)]})
+    # the site opens on the current General Assembly once it has anything to show
+    shown = [r["ga"] for r in rows if r["state"] != "next"] or [r["ga"] for r in rows]
+    save(os.path.join(OUT, "assemblies.json"), {"latest": max(shown) if shown else cur, "updated": now_iso(), "assemblies": rows})
+    for k in ("vote_source", "api_day", "requests_last_run"):
+        status.pop(k, None)
     status["updated"] = now_iso()
-    status["requests_last_run"] = used
     status["log"] = log_lines[-40:]
     save(os.path.join(OUT, "status.json"), status)
-    log("Done: %d API requests in %.0f s" % (used, time.time() - T0))
+    log("Done in %.0f s" % (time.time() - T0))
 
 
 ILGA_BUDGET = int(os.environ.get("ILGA_BUDGET") or 2500)          # ilga.gov requests per run (bills, then roll calls)
@@ -1112,38 +955,27 @@ ILGA_MINUTES = float(os.environ.get("ILGA_MINUTES") or RUN_LIMIT / 60 * 0.6)   #
 
 
 def main():
-    global VOTES_FROM
     os.makedirs(OUT, exist_ok=True)
+    U = sys.modules[__name__]
     status, members, seen = load_state()
-    gas = [int(x) for x in re.split(r"[,\s]+", os.environ.get("GAS", "")) if x.strip()] or [max(ASSEMBLIES)]
+    gas = [int(x) for x in re.split(r"[,\s]+", os.environ.get("GAS", "")) if x.strip()] or active_gas()
+    set_assemblies(status, gas)
+    log("General Assemblies to update: %s" % ", ".join(str(g) for g in gas))
     update_people(members, seen)
-    import ilga
-    src = status.setdefault("vote_source", {})
-    force = os.environ.get("VOTE_SOURCE", "").lower()
-    if force in ("ilga", "openstates"):          # set by hand from the workflow's "vote_source" choice
-        for ga in gas:
-            src[str(ga)] = force
-    # 1. Open States: only until a General Assembly has switched to ilga.gov
-    day = daily_budget(status)
-    os_gas = [ga for ga in gas if src.get(str(ga)) != "ilga"]
-    if os_gas:
-        log("Open States: %d requests allowed this run (%d used today)" % (BUDGET, day["used"]))
-    for ga in os_gas:
-        if ga not in ASSEMBLIES:
-            log("Unknown General Assembly %s; add it to ASSEMBLIES first" % ga)
-            continue
-        if not KEY and not MOCK:
-            log("OPENSTATES_API_KEY is not set; skipping Open States")
-            break
-        try:
-            collect(ga, members, status)
-        except OutOfBudget as e:
-            log("Stopped:", e)
-    # 2. ilga.gov: bill status files (titles, actions, sponsors, synopses), then floor roll call PDFs
+    merge_provisional(members)
+    import hearings, ilga, lobbying
+    # which General Assembly ilga.gov's own pages are on, its ids there, and its members
+    try:
+        ilga.read_current(U, status, members, log)
+    except Exception as e:
+        log("ilga.gov: could not read the current General Assembly:", repr(e)[:200])
+    set_assemblies(status, gas)
+    # bill status files (titles, actions, sponsors, synopses), then floor roll call PDFs
     deadline = min(T0 + RUN_LIMIT, time.time() + ILGA_MINUTES * 60)
+    left = ILGA_BUDGET
     for ga in gas:
-        if ga not in ASSEMBLIES or ILGA_BUDGET <= 0:
-            continue
+        if left <= 0:
+            break
         spath = os.path.join(OUT, "ga", str(ga), "ilga", "state.json")
         st = load(spath, {}) or {}
         try:
@@ -1151,43 +983,35 @@ def main():
             # whatever bills leave unused goes to roll calls
             share = 0.55 if st.get("votes_done") is not True else 1.0
             bill_deadline = time.time() + (deadline - time.time()) * share
-            n = ilga.read_bills(sys.modules[__name__], ga, members, st, int(ILGA_BUDGET * share), bill_deadline, log)
-            ilga.read_votes(sys.modules[__name__], ga, members, st, ILGA_BUDGET - n, deadline, log)
+            left -= ilga.read_bills(U, ga, members, st, int(left * share), bill_deadline, log)
+            left -= ilga.read_votes(U, ga, members, st, left, deadline, log)
         except Exception as e:
             log("ilga.gov: update failed:", repr(e)[:300])
         finally:
             vote_flush()
-        if src.get(str(ga)) != "ilga":
-            try:
-                if ilga.crosscheck(sys.modules[__name__], ga, st, log):
-                    src[str(ga)] = "ilga"
-                    log("GA %d: switching the site's votes to ilga.gov" % ga)
-            except Exception as e:
-                log("ilga.gov check failed:", repr(e)[:300])
+        if not st.get("mt"):
+            continue                            # its folder is not open yet
         save(spath, st)
         # a short summary for status.json (the full state is in ilga/state.json)
-        status.setdefault("ilga", {})[str(ga)] = {k: st.get(k) for k in ("bills_left", "bills_done", "vote_bills_left", "votes_done", "check")}
         latest = {}
-        for v in vote_all(ga, ilga.STORE):
+        for v in vote_all(ga):
             if (v.get("date") or "") > latest.get(v.get("ch"), ""):
                 latest[v.get("ch")] = v.get("date") or ""
-        status["ilga"][str(ga)]["latest"] = latest
+        status.setdefault("ilga", {})[str(ga)] = dict({k: st.get(k) for k in ("bills_left", "bills_done", "vote_bills_left", "votes_done")}, latest=latest)
     try:
-        import lobbying
         lobbying.update_lobbying(OUT, status, http_get, log, os.environ.get("LOBBY_MOCK_DIR", ""))
     except Exception as e:
         log("Lobbying: update failed:", repr(e)[:200])
-    try:
-        import hearings
-        budget = int(os.environ.get("HEAR_BUDGET") or 1500)
-        for ga in gas:
-            if ga == max(ASSEMBLIES) and budget > 0:        # ilga.gov lists hearings for the current General Assembly
-                hearings.collect(sys.modules[__name__], ga, status, budget)
-        for ga in sorted(ASSEMBLIES):
-            hearings.flag(sys.modules[__name__], ga)
-    except Exception as e:
-        log("Hearings: update failed:", repr(e)[:300])
-    day["used"] += used
+    lob = load(os.path.join(OUT, "lobby", "lobby.json"), None)
+    if lob:
+        lobbying.site_files(OUT, lob, save, save_dir)
+    budget = int(os.environ.get("HEAR_BUDGET") or 1500)
+    for ga in gas:
+        try:
+            if budget > 0 and ASSEMBLIES[ga]["start"] <= today():
+                budget -= hearings.collect(U, ga, status, budget)
+        except Exception as e:
+            log("Hearings: update failed:", repr(e)[:300])
     finish(status, members, seen)
 
 

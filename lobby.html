@@ -15,22 +15,18 @@
 <div class="yrs chips" id="yrs"></div>
 <div class="three" id="main"></div>
 <div class="panel" id="slips" style="display:none"><h2 id="slh">Witness slips</h2><ul class="blist" id="sll"></ul>
-<p class="small">From witness slips filed at committee hearings of the current General Assembly. Each bill links to its page, and each date to the hearing.</p></div>
+<p class="small">From witness slips filed at committee hearings of the <span id="slg"></span>. Each bill links to its page, and each date to the hearing.</p></div>
 <p class="small" id="note">Registrations from the Illinois Secretary of State, through the state data portal (data.illinois.gov). Names are shown as filed, with capitalization adjusted.</p>
 <script src="site.js"></script>
 <script>
 (async function(){
   Site.nav("lobby");
-  var esc=Site.esc,T=Site.title,X=await Site.lobby(),qs=Site.qs(),t=qs.get("t")||"e",id=qs.get("id")||"";
-  if(!X){document.getElementById("h").textContent="Lobbying data not collected yet";return}
-  var d=X.d,yr=qs.get("year")||"";
-  function nameOf(kind,i){return T(kind==="e"?(d.ent[i]||[""])[0]:kind==="l"?d.lob[i]:kind==="c"?d.cli[i]:d.con[i])||("#"+i)}
+  var esc=Site.esc,T=Site.title,qs=Site.qs(),t=/^[elco]$/.test(qs.get("t"))?qs.get("t"):"e",id=qs.get("id")||"",yr=qs.get("year")||"";
+  var got=await Site.lobbyRec(t,id),R=got.r,NM=got.n;
+  if(!R){document.getElementById("h").textContent="Not found";return}
+  function nameOf(kind,i){return T(i===id&&kind===t?(R.a?R.a[0]:R.n):NM[kind+i])||("#"+i)}
   /* an outside lobbyist id may be a registered entity (a firm), an in-house lobbyist, or neither */
-  function conLink(i){
-    if(d.ent[i])return'<a href="'+Site.lobbyHref("e",i)+'">'+esc(nameOf("e",i))+"</a>";
-    if(d.lob[i]&&T(d.lob[i])===T(d.con[i]))return'<a href="'+Site.lobbyHref("l",i)+'">'+esc(nameOf("l",i))+"</a>";
-    return'<a href="'+Site.lobbyHref("o",i)+'">'+esc(nameOf("o",i))+"</a>";
-  }
+  function conLink(i){var k=NM["e"+i]?"e":NM["l"+i]?"l":"o";return'<a href="'+Site.lobbyHref(k,i)+'">'+esc(nameOf(k,i))+"</a>"}
   function entLink(i){return'<a href="'+Site.lobbyHref("e",i)+'">'+esc(nameOf("e",i))+"</a>"}
   function list(title,items,link,empty){
     items=items.slice().sort(function(a,b){return link(a).replace(/<[^>]+>/g,"").localeCompare(link(b).replace(/<[^>]+>/g,""))});
@@ -43,65 +39,69 @@
   /* ids for the chosen year; with "All years", every id once, and its years are shown beside it */
   var YS={};
   function pick(byYear){if(yr!=="all")return byYear[yr]||[];var s={};Object.keys(byYear).forEach(function(y){(byYear[y]||[]).forEach(function(i){(s[i]=s[i]||[]).push(y)})});YS=s;return Object.keys(s)}
-  function part(E,k){var o={};Object.keys(E.years).forEach(function(y){o[y]=E.years[y][k]});return o}
+  function part(k){var o={};Object.keys(R.y).forEach(function(y){o[y]=R.y[y][k]});return o}
   var none=function(){return yr==="all"?"None registered.":"None registered for "+yr+"."};
   function draw(){
     var h="";
     if(t==="e"){
-      var E=X.E[id];if(!E){document.getElementById("h").textContent="Not found";return}
-      var a=d.ent[id]||[""],ys=Object.keys(E.years).concat(Object.keys(X.H[id]||{})).filter(function(y,i,s){return s.indexOf(y)===i});
+      var a=R.a,ys=Object.keys(R.y).concat(Object.keys(R.h)).filter(function(y,i,s){return s.indexOf(y)===i});
       document.title=nameOf("e",id)+" — lobbying";
       document.getElementById("h").textContent=nameOf("e",id);
       document.getElementById("sub").innerHTML="Lobbying entity"+(a[1]||a[2]?" · "+esc([T(a[1]),T(a[2])].filter(Boolean).join(", "))+(a[3]?" "+esc(a[3]):"")+(a[4]?" "+esc(a[4]):""):"")+
         (ys.length?" · registered "+ys.slice().sort().join(", "):"");
       yearChips(ys);
-      h+=list("In-house lobbyists",pick(part(E,"ex")),function(i){return'<a href="'+Site.lobbyHref("l",i)+'">'+esc(nameOf("l",i))+"</a>"},none());
-      h+=list("Outside lobbyists hired",pick(part(E,"ct")),conLink,none());
-      var cl=pick(part(E,"cl"));
+      h+=list("In-house lobbyists",pick(part("ex")),function(i){return'<a href="'+Site.lobbyHref("l",i)+'">'+esc(nameOf("l",i))+"</a>"},none());
+      h+=list("Outside lobbyists hired",pick(part("ct")),conLink,none());
+      var cl=pick(part("cl"));
       if(cl.length)h+=list("Clients",cl,function(i){return'<a href="'+Site.lobbyHref("c",i)+'">'+esc(nameOf("c",i))+"</a>"},"");
-      var hb=pick(X.H[id]||{});
+      var hb=pick(R.h);
       if(hb.length)h+=list("Hired as an outside lobbyist by",hb,entLink,"");
     }else{
-      var map=t==="l"?X.L:t==="c"?X.C:X.H,src=t==="l"?d.lob:t==="c"?d.cli:d.con,M=map[id];
-      if(!src[id]||!M){document.getElementById("h").textContent="Not found";return}
+      var M=R.y;
       var label={l:"In-house lobbyist",c:"Client of a lobbying firm",o:"Outside lobbyist"}[t];
       document.title=nameOf(t,id)+" — lobbying";
       document.getElementById("h").textContent=nameOf(t,id);
       document.getElementById("sub").textContent=label+" · registered "+Object.keys(M).sort().join(", ");
       yearChips(Object.keys(M));
       h+=list({l:"Registered as a lobbyist for",c:"Represented by",o:"Hired by"}[t],pick(M),entLink,none());
-      if(t==="l"&&X.H[id])h+=list("Also hired as an outside lobbyist by",pick(X.H[id]),entLink,none());
+      if(t==="l"&&Object.keys(R.h).length)h+=list("Also hired as an outside lobbyist by",pick(R.h),entLink,none());
     }
     document.getElementById("main").innerHTML=h;
     slips();
   }
-  /* positions on bills from witness slips at committee hearings of the current General Assembly */
+  /* positions on bills from witness slips at the committee hearings of one General Assembly (the latest with any, or ?ga=) */
+  var SG=0;
   async function slips(){
-    var key={l:"l",e:"e",c:"c"}[t];if(!key)return;
-    var a=await Site.assemblies(),ga=a.latest,B=await Site.byLobby(ga),rows=(B||{})[key+id]||[],box=document.getElementById("slips");
-    if(!rows.length){box.style.display="none";return}
+    if(t==="o"||SG)return;SG=1;
+    var a=await Site.assemblies(),want=parseInt(qs.get("ga"),10),all=a.assemblies.filter(function(x){return x.totals&&x.totals.hearings});
+    var found=(await Promise.all(all.map(function(x){return Site.byLobby(x.ga,t,id)}))).map(function(b,i){return{ga:all[i].ga,b:b}}).filter(function(x){return x.b.rows.length});
+    if(!found.length)return;
+    show(found.filter(function(x){return x.ga===want})[0]||found[0],found);
+  }
+  async function show(one,found){
+    var ga=one.ga,rows=one.b.rows,TT=one.b.t,LN=one.b.n,box=document.getElementById("slips");
     box.style.display="";
-    /* rows: [hearing, document, bill(+amendment), position, date, witness, organization, level, lobbyist id, entity id] */
-    var sure=rows.filter(function(r){return t!=="l"||r[7]===2}),maybe=rows.filter(function(r){return t==="l"&&r[7]!==2});
-    function byBill(rs){var G={p:{},o:{},n:{}};rs.forEach(function(r){var b=r[2].replace(/\(.*$/,""),g=G[r[3]][b]=G[r[3]][b]||{b:b,h:{},w:{}};
-      g.h[r[0]]=[r[4],r[2]];g.w[r[8]?"l"+r[8]:"w"+r[5].toLowerCase()]=r});return G}
-    var bills={};
-    async function title(b){if(!(b in bills)){var x=await Site.bill(ga,b);bills[b]=x?x.t:""}return bills[b]}
-    async function col(G,p){var arr=Object.keys(G[p]).map(function(k){return G[p][k]}).sort(function(a,b){return Object.keys(b.h).sort().pop().localeCompare(Object.keys(a.h).sort().pop())});
+    document.getElementById("slg").innerHTML=Site.gaName(ga)+found.filter(function(x){return x!==one}).map(function(x){return' (<a href="#" data-ga="'+x.ga+'">see the '+Site.ordinal(x.ga)+"</a>)"}).join("");
+    document.querySelectorAll("#slg a").forEach(function(l){l.onclick=function(e){e.preventDefault();show(found.filter(function(x){return x.ga===+l.dataset.ga})[0],found)}});
+    /* rows: [hearing, bill(+amendment), position, date, witness, organization, level, lobbyist id, entity id] */
+    var sure=rows.filter(function(r){return t!=="l"||r[6]===2}),maybe=rows.filter(function(r){return t==="l"&&r[6]!==2});
+    function byBill(rs){var G={p:{},o:{},n:{}};rs.forEach(function(r){var b=r[1].replace(/\(.*$/,""),g=G[r[2]][b]=G[r[2]][b]||{b:b,h:{},w:{}};
+      g.h[r[0]]=[r[3],r[1]];g.w[r[7]?"l"+r[7]:"w"+r[4].toLowerCase()]=r});return G}
+    function col(G,p){var arr=Object.keys(G[p]).map(function(k){return G[p][k]}).sort(function(a,b){return Object.keys(b.h).sort().pop().localeCompare(Object.keys(a.h).sort().pop())});
       if(!arr.length)return"";
-      var out=[];for(const g of arr){var tt=await title(g.b);
+      var out=[];for(const g of arr){var tt=TT[g.b]||"";
         var hs=Object.keys(g.h).sort(function(x,y){return g.h[x][0].localeCompare(g.h[y][0])}).map(function(h){return'<a href="'+Site.hearingHref(ga,h)+'">'+Site.fmtDate(g.h[h][0])+"</a>"+(g.h[h][1].indexOf("(")>-1?" "+esc(g.h[h][1].replace(/^[^(]*/,"")):"")}).join(", ");
-        var ws=t==="l"?"":Object.keys(g.w).map(function(k){var r=g.w[k];return r[8]?'<a href="'+Site.lobbyHref("l",r[8])+'">'+esc(d.lob[r[8]]?Site.personName(d.lob[r[8]]):r[5])+"</a>"+(r[7]===2?"":"?"):esc(r[5])}).join(", ");
-        var org=t==="l"?Object.keys(g.w).map(function(k){var r=g.w[k];return r[9]?'<a href="'+(r[9].charAt(0)==="c"?Site.lobbyHref("c",r[9].slice(1)):Site.lobbyHref("e",r[9]))+'">'+esc(r[6])+"</a>":esc(r[6])}).join(", "):"";
+        var ws=t==="l"?"":Object.keys(g.w).map(function(k){var r=g.w[k];return r[7]?'<a href="'+Site.lobbyHref("l",r[7])+'">'+esc(LN["l"+r[7]]?Site.personName(LN["l"+r[7]]):r[4])+"</a>"+(r[6]===2?"":"?"):esc(r[4])}).join(", ");
+        var org=t==="l"?Object.keys(g.w).map(function(k){var r=g.w[k];return r[8]?'<a href="'+(r[8].charAt(0)==="c"?Site.lobbyHref("c",r[8].slice(1)):Site.lobbyHref("e",r[8]))+'">'+esc(r[5])+"</a>":esc(r[5])}).join(", "):"";
         out.push('<li><a href="'+Site.billHref(ga,g.b)+'"><b>'+esc(Site.billLabel(g.b))+"</b></a> "+esc(Site.clip(tt,70))+'<div class="small" style="margin:2px 0 0">'+(ws?ws+" · ":"")+(org?"for "+org+" · ":"")+"hearings: "+hs+"</div></li>")}
       return'<div><h3 class="'+Site.POS[p][1]+'" style="margin:0 0 6px">'+(p==="p"?"Supported":p==="o"?"Opposed":"No position")+" ("+arr.length+')</h3><ul class="blist">'+out.join("")+"</ul></div>"}
     var G=byBill(sure),nh=Object.keys(sure.reduce(function(o,r){o[r[0]]=1;return o},{})).length;
     document.getElementById("slh").textContent="Positions on bills";
     var h='<p class="small">'+nh+" committee hearing"+(nh===1?"":"s")+" · "+Object.keys(G.p).length+" bills supported · "+Object.keys(G.o).length+" opposed"+(Object.keys(G.n).length?" · "+Object.keys(G.n).length+" no position":"")+
       " · from witness slips"+(t==="l"?" where the name and organization both match this registration":t==="e"?" naming this organization":" naming this client")+".</p>"+
-      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">'+(await col(G,"p"))+(await col(G,"o"))+(await col(G,"n"))+"</div>";
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">'+col(G,"p")+col(G,"o")+col(G,"n")+"</div>";
     if(maybe.length){var M=byBill(maybe);h+='<details class="dt" style="margin-top:10px"><summary>Possible matches: '+maybe.length+" witness slip"+(maybe.length>1?"s":"")+" with the same name but a different organization</summary>"+
-      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">'+(await col(M,"p"))+(await col(M,"o"))+(await col(M,"n"))+"</div></details>"}
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px">'+col(M,"p")+col(M,"o")+col(M,"n")+"</div></details>"}
     document.getElementById("sll").outerHTML='<div id="sll">'+h+"</div>";
   }
   draw();
