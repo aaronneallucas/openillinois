@@ -20,7 +20,7 @@ Nothing has to be edited when a new General Assembly begins. `update.py` works t
 | Until 240 days after the old one ends | The old one too, for its last signatures, vetoes and corrections |
 | After that | The old one is closed. Its files are built one last time and never change, so a later party switch or move to the Senate doesn't alter it. Run the workflow with `rebuild` ticked to rebuild them anyway |
 
-Each General Assembly has its own folder, `data/ga/<number>/`, and every page takes `ga=<number>`. Bill numbers, districts, committees, parties and chambers can all differ between them. Member ids and hearing ids are the same everywhere; roll call ids start with the General Assembly's number.
+Each General Assembly has its own folder, `data/ga/<number>/`, and every page takes `ga=<number>`. Bill numbers, districts, committees, parties and chambers can all differ between them. A member keeps one id across all of them; roll call ids start with the General Assembly's number.
 
 To add an earlier one, run the workflow once with `gas` set to its number (for example `103`), `ilga_budget` to `20000` and `max_minutes` to `330`. Its folder has to exist on ilga.gov (`/ftp/legislation/103/BillStatus/XML/`). Roll calls also need ilga.gov's ids for it: add them to `ilga_ids` in `data/status.json`, from the address of any of its bill pages (`GAID`, `SessionID`). Its hearings are not available this way.
 
