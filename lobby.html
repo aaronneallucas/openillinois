@@ -34,12 +34,17 @@
   function entLink(i){return'<a href="'+Site.lobbyHref("e",i)+'">'+esc(nameOf("e",i))+"</a>"}
   function list(title,items,link,empty){
     items=items.slice().sort(function(a,b){return link(a).replace(/<[^>]+>/g,"").localeCompare(link(b).replace(/<[^>]+>/g,""))});
-    return'<div class="panel"><h2>'+title+" ("+items.length+')</h2><ul class="blist">'+(items.map(function(i){return"<li>"+link(i)+"</li>"}).join("")||'<li class="small">'+empty+"</li>")+"</ul></div>"}
+    return'<div class="panel"><h2>'+title+" ("+items.length+')</h2><ul class="blist">'+(items.map(function(i){return"<li>"+link(i)+(yr==="all"&&YS[i]?' <span class="small">'+Site.yearSpan(YS[i])+"</span>":"")+"</li>"}).join("")||'<li class="small">'+empty+"</li>")+"</ul></div>"}
   function yearChips(ys){
-    ys=ys.slice().sort().reverse();if(!yr||ys.indexOf(yr)<0)yr=ys[0]||"";
-    document.getElementById("yrs").innerHTML=ys.length>1?ys.map(function(y){return'<button type="button" data-y="'+y+'"'+(y===yr?' class="on"':"")+">"+y+"</button>"}).join(""):"";
+    ys=ys.slice().sort().reverse();if(!yr||ys.indexOf(yr)<0)yr=ys.length>1?"all":ys[0]||"";
+    document.getElementById("yrs").innerHTML=ys.length>1?["all"].concat(ys).map(function(y){return'<button type="button" data-y="'+y+'"'+(y===yr?' class="on"':"")+">"+(y==="all"?"All years":y)+"</button>"}).join(""):"";
     document.querySelectorAll("#yrs button").forEach(function(b){b.onclick=function(){yr=b.dataset.y;history.replaceState(null,"",Site.lobbyHref(t,id)+"&year="+yr);draw()}});
   }
+  /* ids for the chosen year; with "All years", every id once, and its years are shown beside it */
+  var YS={};
+  function pick(byYear){if(yr!=="all")return byYear[yr]||[];var s={};Object.keys(byYear).forEach(function(y){(byYear[y]||[]).forEach(function(i){(s[i]=s[i]||[]).push(y)})});YS=s;return Object.keys(s)}
+  function part(E,k){var o={};Object.keys(E.years).forEach(function(y){o[y]=E.years[y][k]});return o}
+  var none=function(){return yr==="all"?"None registered.":"None registered for "+yr+"."};
   function draw(){
     var h="";
     if(t==="e"){
@@ -50,11 +55,11 @@
       document.getElementById("sub").innerHTML="Lobbying entity"+(a[1]||a[2]?" · "+esc([T(a[1]),T(a[2])].filter(Boolean).join(", "))+(a[3]?" "+esc(a[3]):"")+(a[4]?" "+esc(a[4]):""):"")+
         (ys.length?" · registered "+ys.slice().sort().join(", "):"");
       yearChips(ys);
-      var y=E.years[yr]||{ex:[],ct:[],cl:[]};
-      h+=list("In-house lobbyists",y.ex,function(i){return'<a href="'+Site.lobbyHref("l",i)+'">'+esc(nameOf("l",i))+"</a>"},"None registered for "+yr+".");
-      h+=list("Outside lobbyists hired",y.ct,conLink,"None registered for "+yr+".");
-      if(y.cl.length)h+=list("Clients",y.cl,function(i){return'<a href="'+Site.lobbyHref("c",i)+'">'+esc(nameOf("c",i))+"</a>"},"");
-      var hb=(X.H[id]||{})[yr]||[];
+      h+=list("In-house lobbyists",pick(part(E,"ex")),function(i){return'<a href="'+Site.lobbyHref("l",i)+'">'+esc(nameOf("l",i))+"</a>"},none());
+      h+=list("Outside lobbyists hired",pick(part(E,"ct")),conLink,none());
+      var cl=pick(part(E,"cl"));
+      if(cl.length)h+=list("Clients",cl,function(i){return'<a href="'+Site.lobbyHref("c",i)+'">'+esc(nameOf("c",i))+"</a>"},"");
+      var hb=pick(X.H[id]||{});
       if(hb.length)h+=list("Hired as an outside lobbyist by",hb,entLink,"");
     }else{
       var map=t==="l"?X.L:t==="c"?X.C:X.H,src=t==="l"?d.lob:t==="c"?d.cli:d.con,M=map[id];
@@ -64,8 +69,8 @@
       document.getElementById("h").textContent=nameOf(t,id);
       document.getElementById("sub").textContent=label+" · registered "+Object.keys(M).sort().join(", ");
       yearChips(Object.keys(M));
-      h+=list({l:"Registered as a lobbyist for",c:"Represented by",o:"Hired by"}[t],M[yr]||[],entLink,"None for "+yr+".");
-      if(t==="l"&&X.H[id])h+=list("Also hired as an outside lobbyist by",(X.H[id][yr]||[]),entLink,"None for "+yr+".");
+      h+=list({l:"Registered as a lobbyist for",c:"Represented by",o:"Hired by"}[t],pick(M),entLink,none());
+      if(t==="l"&&X.H[id])h+=list("Also hired as an outside lobbyist by",pick(X.H[id]),entLink,none());
     }
     document.getElementById("main").innerHTML=h;
     slips();

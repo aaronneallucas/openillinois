@@ -210,12 +210,19 @@
       function e(id, y) { var x = E[id] = E[id] || {years: {}}; return x.years[y] = x.years[y] || {ex: [], ct: [], cl: []}; }
       function push(map, id, y, v) { var x = map[id] = map[id] || {}; (x[y] = x[y] || []).push(v); }
       Object.keys(d.ent).forEach(function (id) { E[id] = E[id] || {years: {}}; });
+      (d.er || []).forEach(function (r) { e(r[1], r[0]); });
       d.ex.forEach(function (r) { e(r[1], r[0]).ex.push(r[2]); push(L, r[2], r[0], r[1]); });
       d.ct.forEach(function (r) { e(r[1], r[0]).ct.push(r[2]); push(H, r[2], r[0], r[1]); });
       d.cl.forEach(function (r) { e(r[1], r[0]).cl.push(r[2]); push(C, r[2], r[0], r[1]); });
       return {d: d, E: E, L: L, C: C, H: H};
     }).catch(function () { return null; });
     return Site._lobby;
+  };
+  Site.yearSpan = function (ys) {   /* ["2022","2023","2024","2026"] -> "2022–2024, 2026" */
+    ys = ys.map(Number).sort(function (a, b) { return a - b; });
+    var out = [], i = 0;
+    while (i < ys.length) { var j = i; while (ys[j + 1] === ys[j] + 1) j++; out.push(i === j ? ys[i] : ys[i] + "–" + ys[j]); i = j + 1; }
+    return out.join(", ");
   };
   Site.title = function (s) {   /* the state's files are in capitals: "ILLINOIS CORN GROWERS" -> "Illinois Corn Growers" */
     s = String(s || "");

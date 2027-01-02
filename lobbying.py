@@ -1,6 +1,9 @@
 """Illinois lobbying registrations from the state data portal (data.illinois.gov, Illinois Secretary of State).
 
-Four datasets, each covering the past five registration years:
+The portal publishes only the past five registration years and drops the oldest each year. Years already saved here
+are kept when they leave the portal, so the site's history grows.
+
+Four datasets:
   xsv4-s6my  Active Lobbying Entities                       (entity, address)
   6nxu-giap  Active Lobbying Entities and Their Exclusive Lobbyists   (in-house lobbyists)
   66ef-btra  Active Lobbying Entities and Their Contractual Lobbyists (outside lobbyists hired)
@@ -14,6 +17,7 @@ They are read through the portal's public API (no key needed) once a day and sav
   ex   [[year, entity id, lobbyist id], ...]      in-house lobbyists
   ct   [[year, entity id, contractual id], ...]   outside lobbyists
   cl   [[year, entity id, client id], ...]
+  er   [[year, entity id], ...]                   every year an entity registered, with or without lobbyists listed
 """
 import json, os, time, urllib.parse
 from datetime import datetime, timezone
@@ -46,6 +50,26 @@ def s(r, *keys):
     return ""
 
 
+def keep_old_years(data, old):
+    """Add back the years that are saved but no longer published (older than the oldest year on the portal)."""
+    if not old or not data["years"]:
+        return []
+    first = min(data["years"])
+    gone = sorted(y for y in old.get("years") or [] if y and y < first)
+    if not gone:
+        return []
+    for k, names in (("ex", "lob"), ("ct", "con"), ("cl", "cli"), ("er", None)):
+        rows = [r for r in old.get(k) or [] if r[0] < first]
+        data[k] = sorted(rows + data[k])
+        for r in rows:
+            if r[1] in (old.get("ent") or {}):
+                data["ent"].setdefault(r[1], old["ent"][r[1]])
+            if names and r[2] in (old.get(names) or {}):
+                data[names].setdefault(r[2], old[names][r[2]])
+    data["years"] = sorted(set(data["years"]) | set(gone), reverse=True)
+    return gone
+
+
 def update_lobbying(out, status, http_get, log, mock_dir=""):
     """Refresh data/lobby/lobby.json at most once a day."""
     st = status.setdefault("lobby", {})
@@ -62,13 +86,14 @@ def update_lobbying(out, status, http_get, log, mock_dir=""):
         log("Lobbying: the entity list came back empty; keeping the saved data")
         return
     ent, lob, con, cli = {}, {}, {}, {}
-    ex, ct, cl = set(), set(), set()
+    ex, ct, cl, er = set(), set(), set(), set()
     years = set()
     for r in sorted(raw["ent"], key=lambda r: s(r, "ent_reg_year")):
         i = s(r, "ent_id", "entity_id")
         if not i:
             continue
         years.add(s(r, "ent_reg_year"))
+        er.add((s(r, "ent_reg_year"), i))
         ent[i] = [s(r, "ent_name", "entity_name"), " ".join(x for x in (s(r, "ent_addr1"), s(r, "ent_addr2")) if x),
                   s(r, "ent_city"), s(r, "ent_st_abbr"), s(r, "ent_zip"), s(r, "ent_phone")]   # latest year wins
     def add_entity(i, name):
@@ -95,7 +120,17 @@ def update_lobbying(out, status, http_get, log, mock_dir=""):
     years.discard("")
     data = {"updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "years": sorted(years, reverse=True),
             "ent": ent, "lob": lob, "con": con, "cli": cli,
-            "ex": sorted(list(x) for x in ex), "ct": sorted(list(x) for x in ct), "cl": sorted(list(x) for x in cl)}
+            "ex": sorted(list(x) for x in ex), "ct": sorted(list(x) for x in ct), "cl": sorted(list(x) for x in cl),
+            "er": sorted(list(x) for x in er)}
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+    except FileNotFoundError:
+        old = None                  # first run. Any other problem stops here, so saved years are never overwritten
+    kept = keep_old_years(data, old)
+    if kept:
+        log("Lobbying: kept %s, no longer on the state data portal" % ", ".join(kept))
+    ent, lob, con, cli = data["ent"], data["lob"], data["con"], data["cli"]
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

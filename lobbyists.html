@@ -21,7 +21,7 @@
 <div class="panel prose small" style="max-width:900px">
 <p><b>Lobbying entities</b> are the businesses, groups and governments registered to lobby. <b>In-house lobbyists</b> are the people each entity registers as its own lobbyists.
 <b>Outside lobbyists</b> are the lobbying firms or consultants an entity hires. <b>Clients</b> are the people or organizations a lobbying firm represents.</p>
-<p>Registrations come from the Illinois Secretary of State through the state data portal and cover the past five registration years.</p>
+<p>Registrations come from the Illinois Secretary of State through the state data portal and cover every registration year since 2022. The list opens on all years; pick one to see only that year’s registrations.</p>
 <p><b>Hearings</b> and <b>bills for / against</b> count witness slips filed at committee hearings of the current General Assembly. For lobbyists, only slips where the name and the organization both match their registration count; “+N?” shows slips where only the name matched, which may be a different person.</p>
 </div>
 <script src="site.js"></script>
@@ -32,8 +32,9 @@
   /* [hearings, bills supported, opposed, no position, name-only matches] from witness slips in the current General Assembly */
   function sm(k,id){return SUM[k+id]||[0,0,0,0,0]}
   if(!X){document.getElementById("sub").textContent="Lobbying data hasn’t been collected yet. It is added by the next data update.";return}
-  var d=X.d,years=d.years,yr=years.indexOf(qs.get("year"))>-1?qs.get("year"):years[0];
-  document.getElementById("yr").innerHTML='<option value="all">All years</option>'+years.map(function(y){return'<option'+(y===yr?" selected":"")+'>'+y+"</option>"}).join("");
+  var d=X.d,years=d.years,yr=years.indexOf(qs.get("year"))>-1?qs.get("year"):"all",span=years.length>1?years[years.length-1]+"–"+years[0]:years[0];
+  document.getElementById("yr").innerHTML='<option value="all">All years ('+span+')</option>'+years.map(function(y){return'<option'+(y===yr?" selected":"")+'>'+y+"</option>"}).join("");
+  function regYears(k,i){return Object.keys(k==="e"?X.E[i].years:k==="l"?X.L[i]||{}:X.C[i]||{})}
   function inYear(map,id){var x=map[id]||{};return yr==="all"?Object.keys(x).length>0:!!x[yr]}
   function ents(map,id){var x=map[id]||{},s={};Object.keys(x).forEach(function(y){if(yr==="all"||y===yr)x[y].forEach(function(e){s[e]=1})});return Object.keys(s)}
   function entYear(id){var Y=X.E[id].years;if(yr!=="all")return Y[yr];var o={ex:[],ct:[],cl:[]};Object.keys(Y).forEach(function(y){["ex","ct","cl"].forEach(function(k){Y[y][k].forEach(function(v){if(o[k].indexOf(v)<0)o[k].push(v)})})});return o}
@@ -41,7 +42,7 @@
     var ne=Object.keys(X.E).filter(function(i){return yr==="all"||X.E[i].years[yr]}).length;
     var nl=Object.keys(d.lob).filter(function(i){return inYear(X.L,i)}).length,nc=Object.keys(d.cli).filter(function(i){return inYear(X.C,i)}).length;
     function card(k,v,s){return'<div class="card"><div class="k">'+k+'</div><div class="v">'+v.toLocaleString()+'</div><div class="d">'+s+"</div></div>"}
-    var lab=yr==="all"?"in the past five years":"registered for "+yr;
+    var lab=yr==="all"?"registered in any year, "+span:"registered for "+yr;
     document.getElementById("cards").innerHTML=card("Lobbying entities",ne,lab)+card("In-house lobbyists",nl,lab)+card("Clients of lobbying firms",nc,lab);
   }
   var K={e:"Lobbying entities",l:"In-house lobbyists",c:"Clients"};
@@ -49,9 +50,9 @@
   document.querySelectorAll("#kinds button").forEach(function(b){b.onclick=function(){kind=b.dataset.k;sort=null;apply()}});
   var draw=Site.paged(document.getElementById("tb"),[document.getElementById("pg1"),document.getElementById("pg2")],50),cur=[],sort=null,dir=1;
   var WS=[["hr","Hearings"],["bf","Bills for"],["ba","Bills against"]];
-  var COLS={e:[["n","Entity"],["city","City"],["ex","In-house lobbyists"],["ct","Outside lobbyists"],["cl","Clients"],["hb","Hired by"]].concat(WS),
-            l:[["n","Lobbyist"],["k","Lobbies for"]].concat(WS),c:[["n","Client"],["k","Represented by"]].concat(WS)};
-  function ws(r,k,id){var s=sm(k,id);r.hr=s[0];r.bf=s[1];r.ba=s[2];r.bn=s[3];r.maybe=s[4];return r}
+  var COLS={e:[["n","Entity"],["city","City"],["ex","In-house lobbyists"],["ct","Outside lobbyists"],["cl","Clients"],["hb","Hired by"],["ys","Registered"]].concat(WS),
+            l:[["n","Lobbyist"],["k","Lobbies for"],["ys","Registered"]].concat(WS),c:[["n","Client"],["k","Represented by"],["ys","Registered"]].concat(WS)};
+  function ws(r,k,id){r.ys=Site.yearSpan(regYears(k,id));var s=sm(k,id);r.hr=s[0];r.bf=s[1];r.ba=s[2];r.bn=s[3];r.maybe=s[4];return r}
   function rows(){
     if(kind==="e")return Object.keys(X.E).filter(function(i){return yr==="all"||X.E[i].years[yr]}).map(function(i){var a=d.ent[i]||[""],y=entYear(i)||{ex:[],ct:[],cl:[]};
       return ws({id:i,n:T(a[0]),city:T(a[2]),ex:y.ex.length,ct:y.ct.length,cl:y.cl.length,hb:ents(X.H,i).length},"e",i)});
@@ -60,15 +61,15 @@
   }
   function render(r){
     var wcell='<td class="num">'+(r.hr||"")+(r.maybe?' <span class="small" title="Witness slips where only the name matched">+'+r.maybe+"?</span>":"")+'</td><td class="num cy">'+(r.bf||"")+'</td><td class="num cn">'+(r.ba||"")+"</td>";
-    if(kind==="e")return'<tr><td><a href="'+Site.lobbyHref("e",r.id)+'">'+esc(r.n)+"</a></td><td>"+esc(r.city)+'</td><td class="num">'+r.ex+'</td><td class="num">'+r.ct+'</td><td class="num">'+r.cl+'</td><td class="num">'+(r.hb||"")+"</td>"+wcell+"</tr>";
+    if(kind==="e")return'<tr><td><a href="'+Site.lobbyHref("e",r.id)+'">'+esc(r.n)+"</a></td><td>"+esc(r.city)+'</td><td class="num">'+r.ex+'</td><td class="num">'+r.ct+'</td><td class="num">'+r.cl+'</td><td class="num">'+(r.hb||"")+"</td><td>"+r.ys+"</td>"+wcell+"</tr>";
     var names=r.es.slice(0,3).map(function(e){return'<a href="'+Site.lobbyHref("e",e)+'">'+esc(T((d.ent[e]||[e])[0]))+"</a>"}).join(", ")+(r.es.length>3?" and "+(r.es.length-3)+" more":"");
-    return'<tr><td><a href="'+Site.lobbyHref(kind,r.id)+'">'+esc(r.n)+"</a></td><td>"+names+"</td>"+wcell+"</tr>";
+    return'<tr><td><a href="'+Site.lobbyHref(kind,r.id)+'">'+esc(r.n)+"</a></td><td>"+names+"</td><td>"+r.ys+"</td>"+wcell+"</tr>";
   }
   function apply(){
     history.replaceState(null,"","lobbyists.html?k="+kind+"&year="+yr);
     document.querySelectorAll("#kinds button").forEach(function(b){b.classList.toggle("on",b.dataset.k===kind)});
     var C=COLS[kind];
-    document.getElementById("th").innerHTML=C.map(function(c){return"<th"+(c[0]==="n"||c[0]==="city"||c[0]==="k"?"":' class="num"')+'><button type="button" data-s="'+c[0]+'">'+c[1]+"</button></th>"}).join("");
+    document.getElementById("th").innerHTML=C.map(function(c){return"<th"+(c[0]==="n"||c[0]==="city"||c[0]==="k"||c[0]==="ys"?"":' class="num"')+'><button type="button" data-s="'+c[0]+'">'+c[1]+"</button></th>"}).join("");
     document.querySelectorAll("#th button").forEach(function(b){b.classList.toggle("on",b.dataset.s===(sort||"n"));b.onclick=function(){if(sort===b.dataset.s)dir=-dir;else{sort=b.dataset.s;dir=b.dataset.s==="n"||b.dataset.s==="city"?1:-1}apply()}});
     var terms=document.getElementById("q").value.toLowerCase().split(/\s+/).filter(Boolean);
     cur=rows().filter(function(r){var h=(r.n+" "+(r.city||"")).toLowerCase();return terms.every(function(t){return h.indexOf(t)>-1})});
@@ -80,7 +81,7 @@
   document.getElementById("q").oninput=apply;
   document.getElementById("yr").onchange=function(){yr=this.value;apply()};
   document.getElementById("dcsv").onclick=function(){
-    var head=COLS[kind].map(function(c){return c[1]}).concat(["Bills no position","Name-only slip matches"]),out=cur.map(function(r){return(kind==="e"?[r.n,r.city,r.ex,r.ct,r.cl,r.hb]:[r.n,r.es.map(function(e){return T((d.ent[e]||[e])[0])}).join("; ")]).concat([r.hr,r.bf,r.ba,r.bn,r.maybe])});
+    var head=COLS[kind].map(function(c){return c[1]}).concat(["Bills no position","Name-only slip matches"]),out=cur.map(function(r){return(kind==="e"?[r.n,r.city,r.ex,r.ct,r.cl,r.hb,r.ys]:[r.n,r.es.map(function(e){return T((d.ent[e]||[e])[0])}).join("; "),r.ys]).concat([r.hr,r.bf,r.ba,r.bn,r.maybe])});
     Site.saveFile("illinois-lobbying-"+kind+"-"+yr+".csv",Site.csv(head,out))};
   apply();
 })();

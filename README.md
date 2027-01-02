@@ -46,7 +46,7 @@ If the log shows `rate limited (429)`, lower `REQ_BUDGET` in `.github/workflows/
 | `members.html`, `member.html` | Member rankings and individual member pages. |
 | `bills.html`, `bill.html` | Bill lists by type and status, and individual bill pages with sponsors, floor votes and actions. |
 | `hearings.py`, `hearings.html`, `hearing.html` | Committee hearings and witness slips read from the hearing pages on ilga.gov, with witnesses matched to registered lobbyists. |
-| `lobbying.py`, `lobbyists.html`, `lobby.html` | The Lobbyists tab: registrations from the Illinois Secretary of State on data.illinois.gov, refreshed once a day by `update.py`. |
+| `lobbying.py`, `lobbyists.html`, `lobby.html` | The Lobbyists tab: registrations from the Illinois Secretary of State on data.illinois.gov, refreshed once a day by `update.py`. The portal drops its oldest year each year; years already saved are kept. |
 | `relationships.html` | Voting map and "compare two members", from the vote matrix (in the Members menu). |
 | `you.html`, `compare.html`, `data.html` | The Rep. You, Compare and Data pages. |
 | `tests/make_mock.py` | Makes fake Open States data so you can test without an API key. |
