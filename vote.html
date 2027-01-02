@@ -63,9 +63,9 @@ function light(x){var c=color(x);return c===HEX.VAC||c==="#ecece6"||c===HEX.dN||
   Site.nav("votes");
   var g=await Site.pickGA();GA=g.ga;
   var id=Site.qs().get("id");
-  V=await Site.vote(GA,id||"");
+  var got=await Promise.all([Site.vote(GA,id||""),Site.directory(GA)]);
+  V=got[0];DIR=got[1];
   if(!V){document.getElementById("ht").textContent="Vote not found";return}
-  DIR=await Site.directory(GA);
   var ch=V.ch,R=Site.resultPill(V.r);
   document.title=Site.billLabel(V.b)+" — "+Site.chamberName(ch)+" vote";
   document.getElementById("ht").textContent=Site.chamberName(ch)+" vote — "+Site.billLabel(V.b);
@@ -74,11 +74,8 @@ function light(x){var c=color(x);return c===HEX.VAC||c==="#ecece6"||c===HEX.dN||
   document.getElementById("vmeta").innerHTML=esc(V.m||"")+" · "+Site.fmtDate(V.date)+" · "+Site.gaName(GA)+
     (V.src?' · <a href="'+esc(V.src)+'" target="_blank" rel="noopener">Official roll call (ilga.gov)</a>':"");
   document.getElementById("back").href="votes.html?chamber="+ch+"&ga="+GA;
-  try{
-    var idx=await Site.json("data/ga/"+GA+"/"+ch+"/index.json"),i=idx.findIndex(function(x){return x.id===V.id});
-    if(i>0){var a=document.getElementById("newer");a.href=Site.voteHref(GA,idx[i-1].id);a.style.display=""}
-    if(i>-1&&i<idx.length-1){var b=document.getElementById("older");b.href=Site.voteHref(GA,idx[i+1].id);b.style.display=""}
-  }catch(e){}
+  /* the next and previous roll call in this chamber */
+  ["newer","older"].forEach(function(k2,i){if(V.nb&&V.nb[i]){var a=document.getElementById(k2);a.href=Site.voteHref(GA,V.nb[i]);a.style.display=""}});
   // who sat in each district on this vote
   Object.keys(V.v).forEach(function(pid){
     var m=DIR.entry(pid,V.ch)||{n:pid,p:"",d:""},d=(V.dist&&V.dist[pid])||m.d;
@@ -180,13 +177,12 @@ function lists(){
 }
 function youBar(ch){
   if(!Site.you.on())return;
-  var a=null;Site.assemblies().then(function(as){if(GA!==as.latest)return;
-    var yb=document.getElementById("yb");yb.style.display="";
+  var yb=document.getElementById("yb");yb.style.display="";
     function draw(){var cur=Site.you.get(GA,ch,V.id);
       yb.innerHTML="<b>Rep. You:</b> how would you have voted?"+'<button class="yv y'+(cur>0?" on":"")+'" data-v="1">Yes</button><button class="yv n'+(cur<0?" on":"")+'" data-v="-1">No</button>'+
-        (cur?'<button class="yv" data-v="0">Clear</button>':"")+' <a href="you.html?chamber='+ch+'" class="small">Your profile &rarr;</a>';
+        (cur?'<button class="yv" data-v="0">Clear</button>':"")+' <a href="you.html?chamber='+ch+"&ga="+GA+'" class="small">Your profile &rarr;</a>';
       yb.querySelectorAll("button").forEach(function(b){b.onclick=function(){Site.you.set(GA,ch,V.id,+b.dataset.v);draw()}})}
-    draw()});
+    draw();
 }
 </script>
 </body>

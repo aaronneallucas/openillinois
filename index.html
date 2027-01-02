@@ -28,22 +28,19 @@
   document.getElementById("sub").textContent="Votes, members and bills of the "+Site.gaName(ga)+" ("+g.years+").";
   ["h","s"].forEach(function(c){document.getElementById("a"+c).href="votes.html?chamber="+(c==="h"?"house":"senate")+"&ga="+ga});
   document.getElementById("ab").href="bills.html?ga="+ga;
-  var st={};try{st=await Site.json("data/ga/"+ga+"/stats.json")}catch(e){}
+  var st=await Site.tryJson("data/ga/"+ga+"/home.json",{});
+  if(Site.qs().get("ga"))Site.gaPicker(g);
   var t=st.totals||{},ty=t.types||{};
   function card(k,v,d){return'<div class="card"><div class="k">'+k+'</div><div class="v">'+(v==null?"—":Number(v).toLocaleString())+'</div><div class="d">'+(d||"")+'</div></div>'}
   document.getElementById("cards").innerHTML=card("House bills",ty.HB,"filed")+card("Senate bills",ty.SB,"filed")+
     card("House roll calls",t.votes&&t.votes.house,"floor votes")+card("Senate roll calls",t.votes&&t.votes.senate,"floor votes")+card("Public Acts",t.laws,"bills that became law");
   for(const ch of ["house","senate"]){
-    var el=document.getElementById(ch==="house"?"lh":"ls");
-    try{var idx=await Site.json("data/ga/"+ga+"/"+ch+"/index.json");el.innerHTML=idx.length?Site.voteRow(ga,idx[0]):'<p class="small">No floor votes collected yet.</p>'}
-    catch(e){el.innerHTML='<p class="small">No floor votes collected yet.</p>'}
+    var v=(st.votes||{})[ch];
+    document.getElementById(ch==="house"?"lh":"ls").innerHTML=v?Site.voteRow(ga,v):await Site.nothingYet(g,Site.chamberName(ch)+" floor votes",function(p){return"votes.html?chamber="+ch+"&ga="+p});
   }
-  try{
-    var rec=await Site.json("data/ga/"+ga+"/billlist/_recent.json");
-    document.getElementById("recent").innerHTML=rec.slice(0,12).map(function(r){
+  document.getElementById("recent").innerHTML=(st.recent||[]).map(function(r){
       return'<li><a class="bn" href="'+Site.billHref(ga,r[0]+r[1])+'">'+esc(r[0]+" "+r[1])+'</a> '+Site.statusPill(r[8])+' '+esc(Site.clip(r[2],120))+
-        '<div class="small" style="margin:2px 0 0">'+Site.fmtDate(r[6])+" — "+esc(r[7])+'</div></li>'}).join("");
-  }catch(e){document.getElementById("recent").innerHTML='<li class="small">No bills collected yet.</li>'}
+        '<div class="small" style="margin:2px 0 0">'+Site.fmtDate(r[6])+" — "+esc(r[7])+'</div></li>'}).join("")||'<li class="small">No bills collected yet.</li>';
 })();
 </script>
 </body>

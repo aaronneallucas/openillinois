@@ -18,11 +18,17 @@
     var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d), t = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(d);
     return isNaN(t) ? d : t.toLocaleDateString(undefined, {year: "numeric", month: "short", day: "numeric"});
   };
-  Site.json = async function (path) {
-    var r = await fetch(path, {cache: "no-cache"});
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return r.json();
+  /* each file is asked for once per page, and the browser's own cache is used between pages */
+  var FILES = {};
+  Site.json = function (path, fresh) {
+    if (!FILES[path]) FILES[path] = fetch(path, fresh ? {cache: "no-cache"} : undefined).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+    return FILES[path];
   };
+  /* the same, with a stand-in when the file isn't there */
+  Site.tryJson = function (path, other) { return Site.json(path).catch(function () { return other; }); };
   Site.qs = function () { return new URLSearchParams(location.search); };
   Site.chamberName = function (c) { return c === "senate" ? "Senate" : "House"; };
   Site.clip = function (s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, "") + "…" : s; };
@@ -30,14 +36,32 @@
 
   /* ---------- General Assemblies ---------- */
   Site.assemblies = function () {
-    if (!Site._a) Site._a = Site.json("data/assemblies.json").catch(function () { return {latest: 104, assemblies: [{ga: 104, years: "2025–2027", start: "2025-01-08"}]}; });
+    if (!Site._a) Site._a = Site.json("data/assemblies.json", true).catch(function () { return {latest: 104, assemblies: [{ga: 104, years: "2025–2027", start: "2025-01-08", state: "current", totals: {}}]}; });
     return Site._a;
   };
-  /* the GA named in ?ga=, or the latest */
+  /* the General Assembly a page is about: ?ga=, or the one a roll call's id starts with, or the latest */
   Site.pickGA = async function () {
-    var a = await Site.assemblies(), q = parseInt(Site.qs().get("ga"), 10);
+    var a = await Site.assemblies(), q = parseInt(Site.qs().get("ga"), 10) || +((/^(\d{3})00[A-Z]/.exec(Site.qs().get("id") || "") || [])[1] || 0);
     var hit = a.assemblies.filter(function (x) { return x.ga === q; })[0];
     return hit || a.assemblies.filter(function (x) { return x.ga === a.latest; })[0] || a.assemblies[0];
+  };
+  /* a menu to see the same page for another General Assembly; has(g) says whether there is anything to show for it */
+  Site.gaPicker = async function (g, has) {
+    var a = await Site.assemblies(), list = a.assemblies.filter(function (x) { return x.ga === g.ga || !has || has(x); }), h1 = document.querySelector("h1");
+    if (list.length < 2 || !h1 || document.getElementById("gapick")) return;
+    var w = document.createElement("div");
+    w.className = "gapick";
+    w.innerHTML = '<label>General Assembly <select id="gapick">' + list.map(function (x) {
+      return '<option value="' + x.ga + '"' + (x.ga === g.ga ? " selected" : "") + ">" + Site.ordinal(x.ga) + " (" + x.years + ")" + (x.state === "next" ? " — starts " + Site.fmtDate(x.start) : "") + "</option>";
+    }).join("") + "</select></label>";
+    h1.insertAdjacentElement("afterend", w);
+    document.getElementById("gapick").onchange = function () { var q = Site.qs(); q.set("ga", this.value); q.delete("committee"); location.search = "?" + q; };
+  };
+  /* "No floor votes yet in the 105th", with a link to the General Assembly before it */
+  Site.nothingYet = async function (g, what, href) {
+    var a = await Site.assemblies(), p = a.assemblies.filter(function (x) { return x.ga < g.ga; })[0];
+    return '<p class="small">No ' + what + " yet in the " + Site.gaName(g.ga) + (g.state === "next" ? ", which starts " + Site.fmtDate(g.start) : "") + "." +
+      (p ? ' <a href="' + href(p.ga) + '">See the ' + Site.ordinal(p.ga) + "</a>" : "") + "</p>";
   };
   Site.gaName = function (ga) { return Site.ordinal(ga) + " General Assembly"; };
   Site.gaStart = function (g) { return Date.parse((g && g.start) || "2025-01-08"); };
@@ -63,45 +87,33 @@
     return {text: String(r).toUpperCase(), c: "g", known: false};
   };
 
-  /* one bill's record from its 250-bill chunk file */
-  Site.bill = async function (ga, b) {
-    var p = Site.billParts(b);
-    if (!p) return null;
-    try { var j = await Site.json("data/ga/" + ga + "/bills/" + p.ty + "-" + Math.floor((p.n - 1) / 1000) + ".json"); return j[String(p.n)] || null; }
-    catch (e) { return null; }
-  };
-  /* one floor vote; v = {member id: code}, dist = {member id: district}. Roll calls are kept in small files:
-     votes/<first character of id>.json (Open States ids) or votes_ilga/<bill type>-<hundred>.json (ilga.gov ids,
-     which are the roll call PDF's name, e.g. 10400HB0022_04092025_023000T). assemblies.json says which store is in use. */
-  var VB = {};
-  Site.voteFile = function (vdir, id) {
-    if (vdir === "votes_ilga") {
-      var m = /^\d{3}00([A-Z]+?)0*(\d+)/.exec(String(id));
-      return vdir + "/" + (m ? m[1] + "-" + Math.floor((parseInt(m[2], 10) - 1) / 100) : "_") + ".json";
-    }
-    return "votes/" + (String(id).charAt(0).toLowerCase() || "_") + ".json";
-  };
+  /* one bill's record, and what its page shows besides it (status, roll calls, hearings, lobbying); 50 bills to a file */
+  function billFile(kind) {
+    return async function (ga, b) {
+      var p = Site.billParts(b);
+      return p ? (await Site.tryJson("data/ga/" + ga + "/" + kind + "/" + p.ty + "-" + Math.floor((p.n - 1) / 50) + ".json", {}))[String(p.n)] || null : null;
+    };
+  }
+  Site.bill = billFile("bills");
+  Site.billExtra = billFile("billx");
+  /* one floor vote; v = {member id: code}, dist = {member id: district}. Its id is the name of ilga.gov's roll call PDF,
+     e.g. 10400HB0022_04092025_023000T; files hold the roll calls of 100 bills. */
   Site.vote = async function (ga, id) {
-    var a = (await Site.assemblies()).assemblies.filter(function (x) { return x.ga === +ga; })[0] || {}, vdir = a.vdir || "votes";
-    if (vdir === "votes_ilga" && !/^\d{3}00[A-Z]/.test(String(id))) {
-      // an older link with an Open States id: find the same roll call on ilga.gov
-      if (!VB["map" + ga]) VB["map" + ga] = Site.json("data/ga/" + ga + "/vote_idmap.json").catch(function () { return {}; });
-      id = (await VB["map" + ga])[id] || id;
-    }
-    var f = Site.voteFile(vdir, id), k = ga + "/" + f;
-    if (!VB[k]) VB[k] = Site.json("data/ga/" + ga + "/" + f).catch(function () { return {}; });
-    var r = (await VB[k])[id];
+    id = String(id);
+    if (!/^\d{3}00[A-Z]/.test(id)) id = (await Site.tryJson("data/ga/" + ga + "/vote_idmap.json", {}))[id] || id;   /* a link from before the site used ilga.gov's ids */
+    var m = /^\d{3}00([A-Z]+?)0*(\d+)/.exec(id);
+    if (!m) return null;
+    var r = (await Site.tryJson("data/ga/" + ga + "/votes/" + m[1] + "-" + Math.floor((parseInt(m[2], 10) - 1) / 100) + ".json", {}))[id];
     if (!r) return null;
     var o = Object.assign({}, r), v = {}, dist = {};
     Object.keys(r.v || {}).forEach(function (u) { var pid = "ocd-person/" + u; v[pid] = r.v[u][0]; if (r.v[u][1]) dist[pid] = r.v[u][1]; });
     o.v = v; o.dist = dist;
     return o;
   };
-  /* bills a member sponsored and cosponsored */
-  Site.sponsored = async function (ga, id) {
-    var u = Site.pid(id);
-    try { return (await Site.json("data/ga/" + ga + "/members/" + u.charAt(0) + ".json"))[u] || {sp: [], co: []}; } catch (e) { return {sp: [], co: []}; }
-  };
+  /* one member in one General Assembly: {sp, co: bills sponsored and cosponsored, vec: {chamber: one letter per roll call, oldest first}} */
+  Site.memberFile = function (ga, id) { return Site.tryJson("data/ga/" + ga + "/members/" + Site.pid(id) + ".json", {sp: [], co: [], vec: {}}); };
+  /* contact details, and every General Assembly the member appears in */
+  Site.person = async function (id) { var u = Site.pid(id); return (await Site.tryJson("data/people/" + u.charAt(0) + ".json", {}))[u] || {}; };
   /* ---------- synopses: as introduced and amendments (from the bill status files on ilga.gov) ---------- */
   /* -> {intro: text, amends: [{title, ch, num, cc, text, status: adopted|tabled|pending, date}]} or null when not collected */
   Site.synopsis = function (b) {
@@ -175,18 +187,15 @@
   Site.badge = function (p) { return p ? '<span class="badge ' + Site.esc(p) + '">' + Site.esc(p) + "</span>" : ""; };
 
   /* ---------- committee hearings and witness slips (ilga.gov) ---------- */
-  var HC = {};
-  function once(k, f) { if (!HC[k]) HC[k] = f().catch(function () { return null; }); return HC[k]; }
-  Site.hearings = function (ga) { return once("h" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/index.json"); }); };
-  Site.slipFlags = function (ga) { return once("f" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/flags.json"); }); };
-  Site.hearingPeople = function (ga) { return once("hp" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/people.json"); }); };
-  Site.byBill = function (ga) { return once("bb" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/by_bill.json"); }); };
-  Site.lobbySummary = function (ga) { return once("ls" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/lobby_summary.json"); }); };
-  Site.byLobby = function (ga) { return once("b" + ga, function () { return Site.json("data/ga/" + ga + "/hearings/by_lobby.json"); }); };
-  Site.slips = function (ga, hid) {
-    var k = ("0" + (parseInt(hid, 10) % 32)).slice(-2);
-    return once("s" + ga + k, function () { return Site.json("data/ga/" + ga + "/hearings/slips-" + k + ".json"); });
-  };
+  function hpath(ga) { return "data/ga/" + ga + "/hearings/"; }
+  Site.hearingList = function (ga) { return Site.tryJson(hpath(ga) + "list.json", null); };
+  Site.hearingFind = function (ga) { return Site.tryJson(hpath(ga) + "find.json", {}); };
+  Site.hearing = async function (ga, id) { return (await Site.tryJson(hpath(ga) + "d/" + Math.floor(parseInt(id, 10) / 20) + ".json", {}))[id] || null; };
+  /* file number part of a hearing's witness slips: {document: {p, o, n: slips, f: flags}, _n: names} */
+  Site.slips = function (ga, hid, part) { return Site.tryJson(hpath(ga) + "slips/" + hid + (part ? "-" + part : "") + ".json", {}); };
+  Site.lobbySummary = function (ga) { return Site.tryJson(hpath(ga) + "lobby_summary.json", {}); };
+  /* slips that matched one lobbyist ("l"), entity ("e") or client ("c"): {rows, t: bill titles, n: lobbyists' names} */
+  Site.byLobby = async function (ga, t, id) { var j = await Site.tryJson(hpath(ga) + "by/" + t + (parseInt(id, 10) % 32) + ".json", {}); return {rows: j[t + id] || [], t: j._t || {}, n: j._n || {}}; };
   Site.hearingHref = function (ga, id) { return "hearing.html?ga=" + ga + "&id=" + encodeURIComponent(id); };
   Site.POS = {p: ["Proponent", "cy"], o: ["Opponent", "cn"], n: ["No position", "cg"]};
   /* flag = [lobbyist id, level (2 = name and organization match, 1 = name only, 0 = organization only), entity id ("c..." = client)] */
@@ -201,23 +210,10 @@
   };
 
   /* ---------- lobbying registrations (Illinois Secretary of State, via data.illinois.gov) ---------- */
-  /* -> raw file plus indexes: E[entity] = {years:{y:{ex:[lobbyist ids], ct:[contractual ids], cl:[client ids]}}},
-        L[lobbyist] = {y: [entity ids]}, C[client] = {y: [entity ids]}, H[contractual id] = {y: [entity ids that hired it]} */
-  Site.lobby = function () {
-    if (Site._lobby) return Site._lobby;
-    Site._lobby = Site.json("data/lobby/lobby.json").then(function (d) {
-      var E = {}, L = {}, C = {}, H = {};
-      function e(id, y) { var x = E[id] = E[id] || {years: {}}; return x.years[y] = x.years[y] || {ex: [], ct: [], cl: []}; }
-      function push(map, id, y, v) { var x = map[id] = map[id] || {}; (x[y] = x[y] || []).push(v); }
-      Object.keys(d.ent).forEach(function (id) { E[id] = E[id] || {years: {}}; });
-      (d.er || []).forEach(function (r) { e(r[1], r[0]); });
-      d.ex.forEach(function (r) { e(r[1], r[0]).ex.push(r[2]); push(L, r[2], r[0], r[1]); });
-      d.ct.forEach(function (r) { e(r[1], r[0]).ct.push(r[2]); push(H, r[2], r[0], r[1]); });
-      d.cl.forEach(function (r) { e(r[1], r[0]).cl.push(r[2]); push(C, r[2], r[0], r[1]); });
-      return {d: d, E: E, L: L, C: C, H: H};
-    }).catch(function () { return null; });
-    return Site._lobby;
-  };
+  /* the Lobbyists page's list of entities ("e"), in-house lobbyists ("l") or clients ("c") */
+  Site.lobbyList = function (k) { return Site.tryJson("data/lobby/list-" + k + ".json", null); };
+  /* one entity, lobbyist, client or outside lobbyist ("o"): {r: record, n: names} */
+  Site.lobbyRec = async function (t, id) { var j = await Site.tryJson("data/lobby/d/" + t + (parseInt(id, 10) % 32) + ".json", {}); return {r: j[id] || null, n: j._n || {}}; };
   Site.yearSpan = function (ys) {   /* ["2022","2023","2024","2026"] -> "2022–2024, 2026" */
     ys = ys.map(Number).sort(function (a, b) { return a - b; });
     var out = [], i = 0;
@@ -452,35 +448,27 @@
       return "﻿" + rows.map(function (r) { return r.join(","); }).join("\r\n") + "\r\n";
     },
     /* After a General Assembly's votes move to ilga.gov, picks saved under Open States vote ids are moved to the
-       ilga.gov id of the same roll call (data/ga/<ga>/vote_idmap.json). Runs on every page; cheap when nothing to do. */
+       ilga.gov id of the same roll call (data/ga/104/vote_idmap.json; only the 104th ever used the old ids). */
     migrate: async function () {
-      var d = yload(), old = {};
-      Object.keys(d.v).forEach(function (k) { var p = k.split("|"); if (!/^\d{3}00[A-Z]/.test(p[2])) old[p[0]] = 1; });
-      if (!Object.keys(old).length) return;
-      var a = await Site.assemblies(), moved = 0;
-      for (var i = 0; i < a.assemblies.length; i++) {
-        var g = a.assemblies[i];
-        if (g.vdir !== "votes_ilga" || !old[g.ga]) continue;
-        var map = {};
-        try { map = await Site.json("data/ga/" + g.ga + "/vote_idmap.json"); } catch (e) { continue; }
-        d = yload();
-        Object.keys(d.v).forEach(function (k) {
-          var p = k.split("|");
-          if (+p[0] === g.ga && map[p[2]]) { var nk = Site.you.key(p[0], p[1], map[p[2]]); if (!d.v[nk]) d.v[nk] = d.v[k]; delete d.v[k]; moved++; }
-        });
-        ysave(d);
-      }
-      return moved;
+      var d = yload(), old = Object.keys(d.v).filter(function (k) { var p = k.split("|"); return p[0] === "104" && !/^\d{3}00[A-Z]/.test(p[2]); });
+      if (!old.length) return;
+      var map = await Site.json("data/ga/104/vote_idmap.json");
+      d = yload();
+      old.forEach(function (k) {
+        var p = k.split("|");
+        if (map[p[2]] && d.v[k]) { var nk = Site.you.key(p[0], p[1], map[p[2]]); if (!d.v[nk]) d.v[nk] = d.v[k]; delete d.v[k]; }
+      });
+      ysave(d);
     },
-    importCsv: function (text, ga) {
+    importCsv: function (text) {
       var d = yload(), added = 0, skipped = 0;
       String(text).replace(/^﻿/, "").split(/\r?\n/).forEach(function (line, i) {
         var c = line.split(",").map(function (x) { return x.trim().replace(/^"|"$/g, ""); });
         if (c.length < 4 || (i === 0 && isNaN(parseInt(c[0], 10)))) return;
         var ch = c[1].toLowerCase(), val = c[3].toLowerCase();
         var yv = /^(yes|y|yea|1)$/.test(val) ? 1 : /^(no|n|nay|-1)$/.test(val) ? -1 : 0;
-        if (parseInt(c[0], 10) !== ga || (ch !== "house" && ch !== "senate") || !c[2] || !yv) { skipped++; return; }
-        d.v[Site.you.key(ga, ch, c[2])] = yv; added++;
+        if (!parseInt(c[0], 10) || (ch !== "house" && ch !== "senate") || !c[2] || !yv) { skipped++; return; }
+        d.v[Site.you.key(parseInt(c[0], 10), ch, c[2])] = yv; added++;
       });
       d.on = true; ysave(d); return {added: added, skipped: skipped};
     }
@@ -492,32 +480,33 @@
     var f = document.createElement("footer");
     f.id = "sitefoot"; f.className = "sitefoot";
     f.innerHTML = '<div><a href="data.html">Data and sources</a> · <a href="' + Site.REPO + '" target="_blank" rel="noopener">Source code on GitHub</a></div>' +
-      '<div>Bills and votes from the <a href="https://www.ilga.gov" target="_blank" rel="noopener">Illinois General Assembly</a> website (read directly, or through Open States until the switch is complete); legislators from ' +
+      '<div>Bills and votes from the <a href="https://www.ilga.gov" target="_blank" rel="noopener">Illinois General Assembly</a> website; legislators from ' +
       '<a href="https://github.com/openstates/people" target="_blank" rel="noopener">Open States</a> (Plural Policy). Check important details against ilga.gov.</div>' +
       '<div id="lastup">Last updated: checking…</div>';
     document.body.appendChild(f);
-    Site.json("data/status.json").then(function (st) {
-      var d = new Date(st.updated);
-      document.getElementById("lastup").textContent = "Data last updated: " + (isNaN(d) ? st.updated : d.toLocaleString([], {dateStyle: "medium", timeStyle: "short"}));
-    }).catch(function () { document.getElementById("lastup").textContent = ""; });
+    Site.assemblies().then(function (a) {
+      var d = new Date(a.updated);
+      document.getElementById("lastup").textContent = a.updated ? "Data last updated: " + (isNaN(d) ? a.updated : d.toLocaleString([], {dateStyle: "medium", timeStyle: "short"})) : "";
+    });
   };
   Site.nav = async function (active) {
     var host = document.getElementById("nav");
     if (!host) return;
     Site.footer();
     Site.you.migrate().catch(function () {});
-    var a = await Site.assemblies();
+    var a = await Site.assemblies(), on = await Site.pickGA(), keep = Site.qs().get("ga") && on.ga !== a.latest ? "?ga=" + on.ga : "";   /* stay in the General Assembly being looked at */
     function menu(page, label) {
       var cur = a.assemblies.filter(function (x) { return x.ga === a.latest; })[0] || a.assemblies[0];
-      var h = '<div class="menu"><div class="mh">' + Site.gaName(cur.ga) + " (current)</div>";
+      var h = '<div class="menu"><div class="mh">' + Site.gaName(cur.ga) + (cur.state === "current" ? " (current)" : "") + "</div>";
       ["house", "senate"].forEach(function (ch) { h += '<a href="' + page + "?chamber=" + ch + "&ga=" + cur.ga + '">' + Site.chamberName(ch) + " " + label + "</a>"; });
       if (page === "members.html") {
         h += '<div class="mh">Voting relationships</div>';
         ["house", "senate"].forEach(function (ch) { h += '<a href="relationships.html?chamber=' + ch + "&ga=" + cur.ga + '">' + Site.chamberName(ch) + " voting map</a>"; });
       }
       var prev = a.assemblies.filter(function (x) { return x.ga !== cur.ga; });
+      if (page === "votes.html") prev = prev.filter(function (x) { return x.state !== "next"; });
       if (prev.length) {
-        h += '<div class="mh">Earlier General Assemblies</div>';
+        h += '<div class="mh">Other General Assemblies</div>';
         prev.forEach(function (x) {
           h += '<div class="mrow"><span>' + Site.ordinal(x.ga) + " (" + x.years + ")</span>" +
             ["house", "senate"].map(function (ch) { return '<a href="' + page + "?chamber=" + ch + "&ga=" + x.ga + '">' + Site.chamberName(ch) + "</a>"; }).join("") + "</div>";
@@ -531,7 +520,7 @@
     function tab(name, text, href) { return '<div class="tab' + (active === name ? " on" : "") + '"><button type="button" data-href="' + href + '">' + text + "</button></div>"; }
     host.innerHTML = '<nav class="topnav"><a class="brand" href="index.html">' + Site.NAME + "</a>" +
       dd("votes", "Votes", "votes.html", "votes") + dd("members", "Members", "members.html", "members") +
-      tab("bills", "Bills", "bills.html") + tab("hearings", "Hearings", "hearings.html") + tab("lobby", "Lobbyists", "lobbyists.html") + tab("compare", "Compare", "compare.html") + tab("data", "Data", "data.html") + tab("you", "Rep. You", "you.html") + "</nav>";
+      tab("bills", "Bills", "bills.html" + keep) + tab("hearings", "Hearings", "hearings.html" + keep) + tab("lobby", "Lobbyists", "lobbyists.html" + keep) + tab("compare", "Compare", "compare.html") + tab("data", "Data", "data.html") + tab("you", "Rep. You", "you.html" + keep) + "</nav>";
     host.querySelectorAll("[data-href]").forEach(function (b) { b.addEventListener("click", function () { location.href = b.dataset.href; }); });
     var tabs = host.querySelectorAll(".tab.dd");
     function closeAll() { tabs.forEach(function (t) { t.classList.remove("open"); t.firstChild.setAttribute("aria-expanded", "false"); }); }

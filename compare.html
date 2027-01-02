@@ -22,8 +22,9 @@
 (async function(){
   Site.nav("compare");
   var a=await Site.assemblies(),S1=[],S2=[],S3=[],rows="",i=0;
-  for(const g of a.assemblies){
-    var st;try{st=await Site.json("data/ga/"+g.ga+"/stats.json")}catch(e){continue}
+  var show=a.assemblies.filter(function(g){return g.state!=="next"}),SS=await Promise.all(show.map(function(g){return Site.tryJson("data/ga/"+g.ga+"/stats.json",null)}));
+  for(const g of show){
+    var st=SS[show.indexOf(g)];if(!st)continue;
     var start=Site.gaStart(g),live=g.ga===a.latest,base=Site.COLORS[i%Site.COLORS.length],alt=i===0?"#2f6fb5":Site.COLORS[(i+3)%Site.COLORS.length];
     var lbl=Site.ordinal(g.ga)+" GA ";
     [["house",base,false],["senate",alt,true]].forEach(function(x){

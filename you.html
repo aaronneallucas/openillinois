@@ -10,7 +10,7 @@
 <body>
 <div id="nav"></div>
 <h1>Rep. You</h1>
-<p class="sub">Mark how you would have voted on floor roll calls in the current General Assembly, and see which legislators vote most like you. Your picks stay in this browser only.</p>
+<p class="sub">Mark how you would have voted on the floor roll calls of a General Assembly, and see which legislators vote most like you. Your picks stay in this browser only.</p>
 <div class="yb" id="onbar"></div>
 <div id="main" style="display:none">
   <div class="chips" id="chs"></div>
@@ -31,16 +31,20 @@
 <script>
 (async function(){
   Site.nav("you");
-  var a=await Site.assemblies(),ga=a.latest,qs=Site.qs(),ch=qs.get("chamber")==="senate"?"senate":"house",esc=Site.esc,vf="all";
+  var g=await Site.pickGA(),ga=g.ga,qs=Site.qs(),ch=qs.get("chamber")==="senate"?"senate":"house",esc=Site.esc,vf="all";
   function onbar(){var on=Site.you.on();document.getElementById("onbar").innerHTML=on?"<b>Rep. You is on.</b> Yes/No buttons also appear on each vote page. <button class=\"yv\" id=\"tog\">Turn off</button>":
     "<b>Rep. You is off.</b> <button class=\"yv y on\" id=\"tog\">Turn on</button>";
-    document.getElementById("tog").onclick=function(){Site.you.setOn(!on);onbar();document.getElementById("main").style.display=Site.you.on()?"":"none";if(Site.you.on())profile()};
+    document.getElementById("tog").onclick=function(){Site.you.setOn(!on);onbar();document.getElementById("main").style.display=Site.you.on()?"":"none";if(Site.you.on())need().then(profile)};
     document.getElementById("main").style.display=on?"":"none"}
   onbar();
-  document.getElementById("chs").innerHTML=["house","senate"].map(function(c){return'<a class="chip'+(c===ch?' role':'')+'" href="you.html?chamber='+c+'">Compare me with the '+Site.chamberName(c)+"</a>"}).join("");
-  var D=await Site.directory(ga),MX={votes:[],members:{}},idx=[];
-  try{MX=await Site.json("data/ga/"+ga+"/"+ch+"/matrix.json");idx=await Site.json("data/ga/"+ga+"/"+ch+"/index.json")}catch(e){}
-  document.getElementById("ymap").innerHTML='<a href="relationships.html?chamber='+ch+'&you=1">See yourself on the '+Site.chamberName(ch)+' voting map →</a> (needs at least 10 Yes/No picks)';
+  Site.gaPicker(g,function(x){return x.state!=="next"});
+  document.getElementById("chs").innerHTML=["house","senate"].map(function(c){return'<a class="chip'+(c===ch?' role':'')+'" href="you.html?chamber='+c+"&ga="+ga+'">Compare me with the '+Site.chamberName(c)+"</a>"}).join("");
+  /* nothing is loaded until Rep. You is turned on */
+  var D={byId:{}},MX={votes:[],members:{}},idx=[],ready=0;
+  async function need(){if(ready)return;ready=1;var x=await Promise.all([Site.directory(ga),Site.tryJson("data/ga/"+ga+"/"+ch+"/matrix.json",MX),Site.tryJson("data/ga/"+ga+"/"+ch+"/index.json",[])]);
+    D=x[0];MX=x[1];idx=x[2];apply();
+    if(!idx.length)document.getElementById("list").innerHTML=await Site.nothingYet(g,Site.chamberName(ch)+" floor votes",function(p){return"you.html?chamber="+ch+"&ga="+p})}
+  document.getElementById("ymap").innerHTML='<a href="relationships.html?chamber='+ch+"&ga="+ga+'&you=1">See yourself on the '+Site.chamberName(ch)+' voting map →</a> (needs at least 10 Yes/No picks)';
   function profile(){
     var vec=Site.you.vec(MX,ga,ch),n=Site.you.count(ga,ch);
     var sims=Site.similar(MX.members,vec,null).filter(function(x){return D.byId[x.id]});
@@ -77,9 +81,9 @@
   document.getElementById("q").oninput=apply;
   document.getElementById("exp").onclick=function(){Site.saveFile("rep-you-illinois.csv",Site.you.csv())};
   document.getElementById("clr").onclick=function(){if(confirm("Clear all of your votes in this browser?")){Site.you.clear();apply();profile()}};
-  document.getElementById("imp").onchange=function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){var res=Site.you.importCsv(r.result,ga);
-    document.getElementById("impmsg").textContent="Imported "+res.added+" votes"+(res.skipped?" ("+res.skipped+" rows skipped: other General Assemblies or unreadable)":"")+".";onbar();apply();profile()};r.readAsText(f)};
-  apply();if(Site.you.on())profile();
+  document.getElementById("imp").onchange=function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){var res=Site.you.importCsv(r.result);
+    document.getElementById("impmsg").textContent="Imported "+res.added+" votes"+(res.skipped?" ("+res.skipped+" rows skipped: unreadable)":"")+".";onbar();need().then(function(){apply();profile()})};r.readAsText(f)};
+  if(Site.you.on())need().then(profile);
 })();
 </script>
 </body>
